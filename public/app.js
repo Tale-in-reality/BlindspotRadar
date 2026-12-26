@@ -142,17 +142,64 @@ function scopeView() {
 ${c.pages.map((p) => `<div class="part"><label><input type="checkbox" name="ids" value="${p.id}" ${p.unverified ? "disabled" : ""} ${p.on ? "checked" : ""}><b>${p.section || (p.ch ? "第 " + p.ch + " 章" : "章号未知")}</b> · ${h(p.reason)}${p.chapterHint ? " · 同类考法候选（未自动纳入）：" + p.chapterHint.map(x => "第" + x.ch + "章 " + x.count + "份来源").join("、") : ""}${p.unverified ? " · 待校对，仅阅读" : ""}</label><p>${p.hidePreview ? "含练习原题，展开后将记录查看。" : h(p.text.slice(0, 90))}</p>${ref(p)}</div>`).join("")}
 <div class="row sticky"><b id="count">已选 ${c.pages.filter((p) => p.on).length} 段</b><button>确认范围，生成导读 →</button></div></form>`;
 }
+function firstUnit(topics) {
+  const byId = new Map(topics.map(t => [t.id,t]));
+  const visited = new Set();
+  function ready(t) {
+    if (!t || t.missing || visited.has(t.id)) return null;
+    visited.add(t.id);
+    for (const id of t.needed) {
+      const pre = byId.get(id);
+      if (pre?.state !== "已复测") return ready(pre);
+    }
+    return t;
+  }
+  for (const t of topics.filter(t=>t.method && t.canPractice && t.state !== "已复测")) {
+    const next = ready(t);
+    if (next) return next;
+  }
+  return topics.find(t=>!t.missing && !t.needed.length) || topics[0];
+}
+function courseThread() {
+  const byPage = new Map(c.topics.flatMap(t => t.refs.map(r=>[r.id,t])));
+  const methods = new Set(c.topics.map(t => t.method));
+  const connections = [];
+  if (methods.has("nfa"))
+    connections.push("词法分析要把字符识别成一个个单词。把 NFA 的多种可能位置合成一个 DFA 状态，就能按输入字符一步步确定下一站。");
+  if (methods.has("ll") && methods.has("first"))
+    connections.push("语法分析要判断符号序列能否按文法组成句子。先算 FIRST 和 FOLLOW，再用它们决定 LL(1) 分析表的每个格子填哪条产生式。");
+  if (methods.has("nfa") && methods.has("ll"))
+    connections.push("两者的接口是词法分析产生的单词序列：前一步切分，后一步检查结构。");
+  if (methods.has("cacheHit") && methods.has("cacheTime"))
+    connections.push("先由访问记录算出未命中比例，再用未命中代价解释平均访问时间。");
+  if (methods.has("ohm") && methods.has("series"))
+    connections.push("串联时先把电阻相加，再用欧姆定律把总电压和总电阻换成电流。");
+  const byId = new Map(c.topics.map(t => [t.id,t]));
+  const rows = c.groups.map(g=>{
+    const topics = [...new Set(g.cards.map(x=>byPage.get(x.id)).filter(Boolean))];
+    const main = topics.filter(t=>t.method && t.hint).slice(0,2);
+    const line = main.length ? main.map(t=>{
+      const needs=t.needed.map(id=>byId.get(id)).filter(Boolean);
+      const before=needs.length ? "（先学"+needs.map(x=>h(x.name)).join("、")+"）" : "";
+      return h(t.name)+before+"："+h(t.blockReason || t.hint);
+    }).join(" ") :
+      "先读「"+h(g.cards[0].title)+"」，对照原文复述它的用途和成立条件。";
+    return "<li><b>"+h(g.name)+"</b> · "+line+"</li>";
+  });
+  return '<section class="box"><small>本地导读 · 按当前范围整理</small><h2>这门课怎么学</h2><p>'+connections.map(h).join(" ")+'</p><ol>'+rows.join("")+'</ol><p>每节先看例题，再合上讲义独立做一道不同的题。重做原题只用于纠错。</p></section>';
+}
 function overview() {
   const task = nextTask(),
-    top = c.topics.find((t) => t.id === task?.topic) || c.topics[0];
+    top = c.topics.find((t) => t.id === task?.topic) || firstUnit(c.topics);
   if (!top) return '<section class="box">请先确认范围。</section>';
   const active = c.lesson && c.lesson.stage !== "result";
   return `<section class="hero course-intro"><div><small>${task ? "计划中的下一项" : "课程导读 · " + c.groups.length + " 组资料"}</small>
   <h2>${active ? "继续「" + h(c.lesson.concept) + "」" : "从「" + h(top.name) + "」开始"}</h2>
   <p>${active ? "上次的学习位置已保留。" : h(task?.reason || top.reason) + " · 预计 " + (task?.minutes || top.minutes) + " 分钟"}</p>
-  ${active ? btn("继续上次学习 →", "learn") : task?.review ? btn("开始复测 →", "train", task.page) : btn(task ? "开始任务 →" : "开始第一节 →", "startTask", top.page)}
+  ${active ? btn("继续上次学习 →", "learn") : top.missing ? btn("核对缺少的前置", "map") : task?.review ? btn("开始复测 →", "train", task.page) : btn(task ? "开始任务 →" : "开始第一节 →", "startTask", top.page)}
   </div><div class="course-score"><strong>${stats().done}<span> / ${stats().all}</span></strong><em>曾独立答对的考点</em></div></section>
   ${shortcuts()}
+  ${courseThread()}
 <section class="box"><div class="row"><small>课前准备</small>${list.ai ? btn("生成 AI 导读与首章精讲", "overview", "", "ghost") : ""}</div>${c.overview ? `<h2>课程导读</h2><p>${h(c.overview.orientation)}</p><ol>${c.overview.route.map((x) => "<li>" + h(x) + "</li>").join("")}</ol><h3>首章精讲</h3><p>${h(c.overview.chapter)}</p><ul>${c.overview.essentials.map((x) => "<li>" + h(x) + "</li>").join("")}</ul><em>AI 依据章节标题与首章摘要生成，请对照下方原文。</em>` : "<p>下方为原文自动摘录，顺序参考重点词与练习线索，不代表考试概率。</p>"}</section>${c.groups
     .map(
       (
@@ -169,7 +216,11 @@ function learn() {
   let content = "";
   if (l.stage === "lesson") {
     const ex = l.example;
-    content = `${l.remedy ? `<aside class="tip"><strong>补习错步 · ${h(l.remedy.field)}</strong><p>${h(l.remedy.rule)}</p><p>${h(l.remedy.check)}</p><em>原答案已保留。此次重做单独记录，下一道新题再验证。</em></aside>` : ""}${l.explanation ? `<aside class="ai-note"><small>AI 补充讲解 · 请对照原文</small><h3>${h(l.explanation.title)}</h3><p>${h(l.explanation.intro)}</p><ul>${l.explanation.points.map((t) => "<li>" + h(t) + "</li>").join("")}</ul></aside>` : ""}<p class="intro">${h(l.intro)}</p><ol>${l.points.map((s) => `<li>${h(s)}</li>`).join("")}</ol>${ref(p)}
+    const f = l.foundation;
+    const foundation = f ? `<section class="box"><small>零基础起步 · 本地讲解</small><p>${h(f.plain)}</p>
+      <details><summary>读懂符号和术语</summary><p>${h(f.terms)}</p></details>
+      <details><summary>什么时候用，第一步做什么</summary><p>${h(f.use)}</p><p>${h(f.inputs)}</p><ol>${f.steps.map(s=>"<li>"+h(s)+"</li>").join("")}</ol><p>自查：${h(f.check)}</p></details></section>` : "";
+    content = `${foundation}${l.remedy ? `<aside class="tip"><strong>补习错步 · ${h(l.remedy.field)}</strong><p>${h(l.remedy.rule)}</p><p>${h(l.remedy.check)}</p><em>原答案已保留。此次重做单独记录，下一道新题再验证。</em></aside>` : ""}${l.explanation ? `<aside class="ai-note"><small>AI 补充讲解 · 请对照原文</small><h3>${h(l.explanation.title)}</h3><p>${h(l.explanation.intro)}</p><ul>${l.explanation.points.map((t) => "<li>" + h(t) + "</li>").join("")}</ul></aside>` : ""}<p class="intro">${h(l.intro)}</p><ol>${l.points.map((s) => `<li>${h(s)}</li>`).join("")}</ol>${ref(p)}
  ${
    ex
      ? `<article><small>例题拆解</small><h3>${h(ex.prompt)}</h3><ol>${[
@@ -181,7 +232,7 @@ function learn() {
          )}</ol><strong>${ex.fields.map((f, i) => h(f) + "：" + h(ex.answers[i])).join("　")}</strong></article>`
      : ""
  }
- <div class="row">${list.ai ? btn("生成本段 AI 精讲", "ai", p.id, "ghost") : btn("换一段资料", "guide", "", "link")}${ex ? btn(l.resume ? "回到原题 →" : "独立做一道新题 →", "practice") : btn("查看复习计划", "plan")}</div>`;
+ <div class="row">${list.ai ? btn("生成本段 AI 精讲", "ai", p.id, "ghost") : btn("换一段资料", "guide", "", "link")}${ex ? btn(l.resume ? "回到原题 →" : l.freshCount ? "独立做一道新题 →" : "新题已用完，重练旧题", "practice") : btn("查看复习计划", "plan")}</div>`;
   } else if (l.stage === "practice")
     content = `<article><small>${l.answerSeen ? "已看同题答案 · 仅作练习" : l.repeat || l.promptSeen ? "已见题 · 本次重练" : l.helpLevel ? "已使用帮助" : l.index ? "换题验证" : "独立练习"}</small><h3>${h(q.prompt)}</h3></article>
     ${
@@ -191,6 +242,7 @@ function learn() {
         : ""
     }
     ${l.solution ? `<article><strong>参考答案：${h(l.solution.answers.join(" / "))}</strong><ol>${l.solution.steps.map((s) => "<li>" + h(s) + "</li>").join("")}</ol></article>` : ""}
+    ${l.canSwap ? btn("换一道未见题","swapUnseen","","ghost") : ""}
     <form id="answer"><div class="cols">${q.fields.map((f, i) => `<label>${h(f)}<input required name="answers" maxlength="300" autocomplete="off" value="${h(l.draft[i])}"></label>`).join("")}</div>
     <label>提交前有多大把握？ <select name="confidence"><option value="0">暂不记录</option><option value="1">完全靠猜</option><option value="2">不太确定</option><option value="3">比较确定</option><option value="4">非常确定</option></select></label>
     ${l.planned ? '<label>本题实际用时（分钟）<input type="number" name="minutes" min="1" max="1440" placeholder="留空按打开题目至提交计时，含离开时间"></label>' : ""}
@@ -203,7 +255,7 @@ function learn() {
       ${errors.map((e) => `<h3>${h(e.name)}：${h(e.given)} → ${h(e.answer)}</h3><p>${h(e.help)}</p>`).join("")}
       ${steps?.length ? `<details><summary>查看完整步骤</summary><ol>${(l.method === "cache" ? [...steps].reverse() : steps).map((t) => "<li>" + h(t) + "</li>").join("")}</ol></details>` : ""}</article>
       <p class="tip">${errors.length ? (confidence >= 3 ? "先核对自己选用的方法与适用条件，再做一题。" : "先回看出错的这一步，再独立换题验证。") : !independent || confidence === 1 ? "需要再用未见过的题目独立验证。" : l.result.delayed ? "本次间隔复测通过。" : c.exam && c.history.at(-1).at + 86400000 >= c.exam.exam ? "距考试不足一次完整的 24 小时间隔，考前无法完成延迟复测。" : "24 小时后可复测，具体安排请查看突击计划。"}</p>
-      <div class="row">${(errors.length ? btn("补习错步并重做原题", "remedy", "", "ghost") : btn("回看讲义", "review", "", "ghost")) + btn("查看盲区", "radar", "", "link") + btn(errors.length ? "已补习，换题验证 →" : "继续练习 →", "next")}</div>`;
+      <div class="row">${(errors.length ? btn("补习错步并重做原题", "remedy", "", "ghost") : btn("回看讲义", "review", "", "ghost")) + btn("查看盲区", "radar", "", "link") + btn(!l.freshCount ? "新题已用完，重练旧题" : errors.length ? "已补习，换题验证 →" : "继续练习 →", "next")}</div>`;
   }
   return `<section class="box"><small>${l.stage === "practice" ? "使用提示、回看讲义或查看解析后，本题不计独立通过" : h(l.source)}</small><h2>${l.stage === "practice" ? "试着自己做一遍" : h(l.concept)}</h2>${content}</section>`;
 }
@@ -353,6 +405,10 @@ document.onclick = (e) => {
       if (a === "budget") {
         $("#schedule [name=budget]").value = id;
         return;
+      }
+      if (a === "swapUnseen") {
+        if (draft().draft.some(v => v.trim())) throw Error("已有作答，请先提交");
+        return action(a,{key:c.lesson.key});
       }
       if (a === "startTask") return action("open", { id, restart: true });
       if (a === "finish") {

@@ -1,3 +1,4 @@
+import { activeSlides } from "./legacy-slides.js";
 import JSZip from "jszip";
 import { XMLParser } from "fast-xml-parser";
 import CFB from "cfb";
@@ -77,15 +78,27 @@ function paragraphs(xml, tag) {
   return out;
 }
 // Binary PowerPoint records: SlideListWithText stores outline text separately from drawing shapes.
-function legacyPpt(buf) {
+function legacyPpt(buf, warnings) {
+  const storage = CFB.read(buf, {type:"buffer"});
   const stream = CFB.find(
-    CFB.read(buf, { type: "buffer" }),
+    storage,
     "PowerPoint Document",
   );
   if (!stream) throw Error("未找到 PowerPoint 数据流");
   const b = Buffer.from(stream.content),
     slides = [],
     outline = [];
+  try {
+    const pages = activeSlides(storage, b);
+    if (pages) {
+      const empty = pages.filter(p => !p.text).length;
+      if (empty) warnings.push(empty + " 张幻灯片无可读文字，请核对原件");
+      warnings.push("按旧 PPT 当前放映列表定位，图形与公式请核对原件");
+      return pages;
+    }
+  } catch (error) {
+    warnings.push("无法核准旧 PPT 页序：" + error.message);
+  }
   function walk(start, end, lines, depth = 0, main = false) {
     if (depth > 70) throw Error("PPT 容器过深");
     for (let i = start; i + 8 <= end;) {
@@ -112,7 +125,8 @@ function legacyPpt(buf) {
   }
   walk(0, b.length, null);
   let ordered = outline.some((a) => a.length) ? outline : slides;
-  return ordered.map((a, i) => ["文本段 " + (i + 1), a.join("\n")]);
+  warnings.push("旧 PPT 页序未核准，仅显示文本段；建议另存 PPTX 核对");
+  return ordered.map((a,i)=>({loc:"文本段 "+(i+1),text:a.join("\n").trim()})).filter(p=>p.text);
 }
 export async function parse(name, b) {
   const ext = extname(name).toLowerCase(),
@@ -200,10 +214,7 @@ export async function parse(name, b) {
         if (s.trim()) add("段落 " + (i + 1), s);
       });
   } else if (ext === ".ppt") {
-    legacyPpt(b).forEach((a) => add(...a));
-    warnings.push(
-      "旧 PPT 按文本段提取，可能遗漏图形或顺序不符；建议另存 PPTX 核对",
-    );
+    results.push(...legacyPpt(b,warnings));
   } else if ([".txt", ".md"].includes(ext)) {
     let text = new TextDecoder("utf-8", { fatal: true }).decode(b);
     text.split(/\n\s*\n/).forEach((s, i) => add("段 " + (i + 1), s));

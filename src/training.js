@@ -21,6 +21,10 @@ export function current(l) {
     ? l.questions[l.index % l.questions.length]
     : null;
 }
+export function unseenKeys(c, l) {
+  const seen = new Set([...(c.seen || []), ...c.history.map(a => a.key || questionKey(a))]);
+  return new Set(l.questions.map(questionKey).filter(k => !seen.has(k) && !c.exposures?.[k]));
+}
 export function startQuestion(c, l, advance = false) {
   if (!l?.questions.length) throw Error("本段没有可核验的练习");
   delete l.remedy;
@@ -34,10 +38,12 @@ export function startQuestion(c, l, advance = false) {
       ...(c.seen || []),
       ...c.history.map((a) => a.key || questionKey(a)),
     ]);
+    const fresh = advance ? unseenKeys(c,l) : null;
     const first = l.index;
     for (let n = 0; n < l.questions.length; n++) {
       l.index = (first + n) % l.questions.length;
-      if (!seen.has(questionKey(current(l)))) break;
+      const candidate = questionKey(current(l));
+      if (fresh?.size ? fresh.has(candidate) : !seen.has(candidate)) break;
       if (n === l.questions.length - 1) l.index = first % l.questions.length;
     }
     const key = questionKey(current(l));
@@ -70,7 +76,7 @@ export function revisitError(l) {
   l.remedy = {
     field: mistake.name,
     rule: card?.steps[focus] || l.points[0] || l.intro,
-    check: card?.check || mistake.help,
+    check: [mistake.help,card?.check].filter(Boolean).join(" "),
   };
   l.session = {
     key: questionKey(q),
@@ -167,6 +173,8 @@ export function practiceView(c, l) {
       ),
       key,
       ...exposure(c, l.session),
+      canSwap: !l.session.reviewed && !draft.some(v => v.trim()) &&
+        (repeat || !!c.exposures?.[key]) && unseenKeys(c,l).size > 0,
       repeat,
       helpLevel,
       draft,
@@ -188,6 +196,13 @@ export function submit(c, l, b, now = Date.now()) {
     { key, repeat, helpLevel, started } = l.session;
   if (b.key && b.key !== key) throw Error("当前题目已变化，请刷新");
   const errors = grade(q, b.answers);
+  if (l.method === "nfa") {
+    const initial = q.prompt.match(/初态为 (\d+)/)?.[1];
+    const closure = errors.find(e => e.name === "初始 ε 闭包");
+    if (initial && closure && !closure.given.match(/\d+/g)?.includes(initial)) {
+      closure.help = "漏写初态 " + initial + "。闭包允许走零条边，所以先把起点本身写入集合，再沿 ε 边扩展。";
+    }
+  }
   saveDraft(l, { ...b, draft: b.answers });
   const {
     confidence = null,

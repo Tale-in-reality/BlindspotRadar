@@ -11,6 +11,7 @@ import { mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { aiLesson, aiOverview } from "./model.js";
+import { coaching } from "./coaching.js";
 import { guide } from "./learn.js";
 import {
   analyze,
@@ -41,6 +42,7 @@ import {
   saveDraft,
   recordExposure,
   startQuestion,
+  unseenKeys,
   submit,
   upgrade,
 } from "./training.js";
@@ -215,6 +217,8 @@ function view(c, library = false, calculated, browse = false) {
         : !library && lesson
           ? {
               ...lesson,
+              foundation: lesson.stage === "lesson" ? coaching[lesson.method] : undefined,
+              freshCount: unseenKeys(c,lesson).size,
               questions: undefined,
               session: undefined,
               resume: !!lesson.session,
@@ -522,6 +526,12 @@ async function update(c, b) {
     case "practice":
       if (L?.stage !== "lesson") throw Error("请从讲义进入练习");
       startQuestion(c, L);
+      break;
+    case "swapUnseen":
+      if (L?.stage !== "practice" || !L.session || L.session.key !== b.key ||
+          !practiceView(c,L).lesson.canSwap)
+        throw Error("已有作答或暂无可替换的新题");
+      startQuestion(c,L,true);
       break;
     case "topicHint":
       if (!p?.on) throw Error("考点已变化，请刷新");
