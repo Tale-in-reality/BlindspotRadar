@@ -288,6 +288,7 @@ function report() {
     ["重复", c.files.filter((x) => x.duplicate).length],
     ["失败", c.files.filter((x) => x.failed).length],
     ["已隔离", valid.filter((x) => x.hold).length],
+    ["关联隔离", valid.filter((x) => x.overlap).length],
     ["章号待定段", c.pages.filter((p) => !p.ch).length],
   ]
     .map(([k, v]) => `<b><span>${v}</span>${k}</b>`)
@@ -319,6 +320,12 @@ function report() {
           `<article><small>${h(x.type)}${x.stale ? " · 原文已修改，请复核" : ""} · ${h(x.source)} / ${h(x.loc)}${x.physical ? " · 原页 " + h(x.physical) : ""}</small><pre>${h(x.text)}</pre>${x.image ? '<img src="/api/media?op=clip&course=' + c.id + "&id=" + x.file + "&clip=" + x.image + '">' : ""}<details><summary>核对作答与解析</summary><pre>参考：${h(x.answer)}\n我的作答：${h(x.mine)}\n解析：${h(x.comment)}</pre></details></article>`,
       )
       .join("") || "框选题图或校对文本后，可以在此复习。";
+  if (c.hiddenClips) {
+    const notice = document.createElement("p");
+    notice.className = "warn";
+    notice.textContent = c.hiddenClips + " 张卡片因预留卷或来源与其重合而暂时隐藏，未删除。恢复对应预留组后可重新查看。";
+    $("clips").prepend(notice);
+  }
 }
 $("filter").oninput = catalog;
 function catalog() {

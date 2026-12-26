@@ -94,6 +94,12 @@ function mapView() {
     <label>A 级最少试卷套数<input required type="number" name="papers" min="1" max="99" value="${c.priority.papers}"></label><button class="ghost">保存分级规则</button></form>
     <em>本课默认值为 3 类来源、1 套试卷。修改会同步更新复习计划。</em></details>
     <div class="row">${btn("导出方法手册（Markdown）", "manual", "", "ghost")}<em>包含范围内的本地方法和例题。导出后，相关在答题目记为已借助手册。</em></div>
+    <details id="exchange"><summary>离线归类 · 导出与导入 JSON</summary>
+    <p>展开下方考点的来源，勾选 1～100 处。仅导出匿名编号和来源类型，不含原文。填写 candidates 的 name，将 refs 分组：同名合并，异名拆分。仅保留最近 10 批，导入前可预览。</p>
+    <div class="row">${btn("导出所选引用", "exportEvidence", "", "ghost")}
+    <input type="file" id="evidenceFile" accept=".json">${btn("预览归类", "previewEvidence", "", "ghost")}</div>
+    <div id="evidencePreview"></div></details>
+    ${c.canUndoLabels ? btn("撤销上次归类", "undoEvidence", "", "ghost") : ""}
     <div class="filterbar"><input type="search" id="topicSearch" aria-label="搜索考点" placeholder="搜索考点或资料名">
     <select id="ability" aria-label="能力筛选"><option value="">全部能力</option>${["记忆", "理解", "计算", "应用", "综合"].map((a) => "<option>" + a + "</option>").join("")}</select>
     <select id="tier" aria-label="按优先级筛选"><option value="">全部优先级</option>${[..."SABC"].map((a) => "<option>" + a + "</option>").join("")}</select></div>
@@ -113,7 +119,7 @@ function mapView() {
         <p>按方法或章内标题归组。给不同资料填入相同名称可归到一起，留空恢复自动归类。</p>
         ${t.refs
           .map(
-            (r) => `<div class="source"><em>${r.role}</em> ${ref(c.pages[r.id])}
+            (r) => `<div class="source"><label><input type="checkbox" name="evidence" value="${r.id}">选入 · ${r.role}</label> ${ref(c.pages[r.id])}
           <form class="row rename" data-id="${r.id}"><input name="title" maxlength="48" placeholder="手动设置考点名" value="${h(c.pages[r.id].label)}"><button class="ghost">保存归类</button></form></div>`,
           )
           .join("")}

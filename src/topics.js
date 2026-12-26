@@ -53,10 +53,17 @@ function title(p) {
     return "非确定有限自动机（NFA）";
   return (head || text || p.text).slice(0, 32);
 }
+// Legacy courses have no revision stamp until a label is next edited.
+export function labelOf(c, p) {
+  if (!c.labels) return;
+  const key = anchor(p);
+  const stamp = c.labelVersions?.[key];
+  return !stamp || stamp === revision(p) ? c.labels[key] : undefined;
+}
 export function topicInfo(c, p) {
   const method = detect(p.text),
     m = methods[method];
-  const override = c.labels?.[anchor(p)];
+  const override = labelOf(c, p);
   const name = override || m?.[0] || title(p);
   const id = hash(name.normalize("NFKC").trim(), override || m ? null : p.ch);
   return { name, id, method };

@@ -68,6 +68,7 @@ try {
   await p.fill("#question", "第 5 页状态转换表");
   await p.click("#card");
   await p.waitForSelector("#clips img");
+  const clipUrl = await p.locator("#clips img").first().getAttribute("src");
   await p.click("#split");
   await p.click("#cells button");
   await choose("杭电编译原理样卷一及答案");
@@ -77,7 +78,19 @@ try {
   await p.waitForSelector("#saved:not(:empty)");
   await p.click("#hold");
   await p.waitForSelector('#reader #hold:has-text("恢复学习")');
-  assert.equal(await p.locator("#clips article").count(), 1);
+  // The exercise PDF contains fragments from the held paper on other pages.
+  assert.equal(await p.locator("#clips article").count(), 0);
+  assert.match(await p.innerText("#clips"), /2 张卡片.*未删除/);
+  const image = new URL(clipUrl, url);
+  assert.equal((await fetch(image)).ok, false);
+  await p.click("#hold");
+  await p.waitForSelector('#reader #hold:has-text("隔离为预留卷")');
+  assert.equal(await p.locator("#clips article").count(), 2);
+  assert.equal((await fetch(image)).ok, true);
+  await p.click("#hold");
+  await p.waitForSelector('#reader #hold:has-text("恢复学习")');
+  assert.equal(await p.locator("#clips article").count(), 0);
+  console.log("PASS 关联来源卡片、图片直链隔离和恢复");
   await choose("第1章-引论.jpeg");
   await p.click("#tree");
   await p.waitForSelector("#lines:not(:empty)");

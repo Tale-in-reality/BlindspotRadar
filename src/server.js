@@ -1,3 +1,4 @@
+import { exportEvidence, previewEvidence, applyEvidence, undoEvidence, rename } from "./exchange.js";
 import { questionRecord } from "./assignment.js";
 import { updateLinks } from "./dependencies.js";
 import { region } from "./region.js";
@@ -13,7 +14,7 @@ import { aiLesson, aiOverview } from "./model.js";
 import { guide } from "./learn.js";
 import {
   analyze,
-  anchor,
+  labelOf,
   roleOf,
   roles,
   setHold,
@@ -137,6 +138,7 @@ function view(c, library = false, calculated, browse = false) {
   );
   const blocked = isolation(c.files);
   const topics = library ? [] : (calculated ?? analyze(c));
+  const visibleClips = c.clips?.filter(x => !hidden.has(x.file) && !blocked(JSON.stringify(x)));
   const validRefs = new Set(c.pages.filter((p) => p.on).map(revision));
   return {
     id: c.id,
@@ -149,11 +151,12 @@ function view(c, library = false, calculated, browse = false) {
     groups: c.groups,
     pages: c.pages.map((p) => ({
       ...p,
-      label: c.labels?.[anchor(p)],
+      label: labelOf(c, p),
       hidePreview: matches(p.text.slice(0, 90)).length > 0,
     })),
     overview: c.overview,
     papers: library ? undefined : paperEvidence(c),
+    canUndoLabels: Boolean(c.labelUndo?.length),
     priority: priorityRules(c),
     homework: library ? homework(c) : undefined,
     labs: library ? labs(c) : undefined,
@@ -177,9 +180,8 @@ function view(c, library = false, calculated, browse = false) {
         ...x,
         valid: !!x.source && validRefs.has(x.source.revision),
       })),
-    clips: c.clips
-      ?.filter((x) => !hidden.has(x.file) && !blocked(JSON.stringify(x)))
-      .map((x) => {
+    hiddenClips: library ? (c.clips?.length || 0) - (visibleClips?.length || 0) : undefined,
+    clips: visibleClips?.map((x) => {
         const row = c.files.find((f) => f.id === x.file)?.results[x.index];
         return {
           ...x,
@@ -322,13 +324,22 @@ async function update(c, b) {
       overrideRank(c, t, b.rank);
       break;
     }
-    case "label": {
-      if (!p?.on || typeof b.name !== "string" || b.name.trim().length > 48)
-        throw Error("请检查考点名称");
-      c.labels ??= {};
-      c.labels[anchor(p)] = b.name.trim();
-      break;
+    case "exportEvidence": {
+      const data = exportEvidence(c, b.ids);
+      persist(c);
+      return { version: c.version, data };
     }
+    case "previewEvidence":
+      return { rows: previewEvidence(c, b.data) };
+    case "applyEvidence":
+      applyEvidence(c, b.data);
+      break;
+    case "undoEvidence":
+      undoEvidence(c);
+      break;
+    case "label":
+      rename(c, b.id, b.name);
+      break;
     case "finish": {
       const t = analyze(c).find((x) => x.id === b.topic);
       if (!t || t.canPractice || !finishTask(c, t.id, Date.now(), b.minutes))
@@ -598,6 +609,8 @@ async function update(c, b) {
     "finish",
     "rank",
     "priority",
+    "applyEvidence",
+    "undoEvidence",
     "label",
     "require",
   ].includes(b.action);
@@ -617,6 +630,8 @@ async function update(c, b) {
       "rank",
       "priority",
       "require",
+      "applyEvidence",
+      "undoEvidence",
       "label",
       "plan",
       "finish",
@@ -701,7 +716,7 @@ createServer(async (r, s) => {
           let item = c.clips?.find(
             (a) => a.file === id && a.image && a.image === params.get("clip"),
           );
-          if (!item) throw Error("找不到图片");
+          if (!item || isolation(c.files)(JSON.stringify(item))) throw Error("找不到图片");
           s.writeHead(200, { "Content-Type": "image/png" });
           return s.end(readFileSync(join(dir, "files", item.image)));
         }

@@ -303,6 +303,31 @@ document.onclick = (e) => {
         return upload(f);
       }
       if (a === "new") return load();
+      if (a === "undoEvidence") return action(a, {}, "map");
+      if (a === "exportEvidence") {
+        const ids = Array.from(document.querySelectorAll('[name=evidence]:checked'), x => Number(x.value));
+        const { version, data } = await api("action", { course: c.id, version: c.version, action: a, ids });
+        c.version = version;
+        const link = document.createElement("a");
+        link.download = "考点引用.json";
+        link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+        return;
+      }
+      if (a === "previewEvidence") {
+        const panel = $("#evidencePreview");
+        panel.replaceChildren();
+        const file = $("#evidenceFile").files[0];
+        if (!file || file.size > 256 * 1024) throw Error("请选择不超过 256 KB 的 JSON 文件");
+        const data = JSON.parse(await file.text());
+        const { rows } = await api("action", { course: c.id, version: c.version, action: a, data });
+        panel.innerHTML = rows.map(r => `<p>${src(c.pages[r.page])} · ${h(r.current)} → ${h(r.name)}</p>`).join("") +
+          btn("确认应用归类", "applyEvidence");
+        panel.payload = data;
+        return;
+      }
+      if (a === "applyEvidence") return action(a, { data: $("#evidencePreview").payload }, "map");
       if (a === "manual") {
         const { version, markdown } = await api("action", {
           course: c.id,
@@ -430,6 +455,7 @@ function count() {
 document.oninput = (e) => {
   if (e.target.closest("#answer"))
     sessionStorage.setItem(draftId(), JSON.stringify(draft()));
+  if (e.target.id === "evidenceFile") $("#evidencePreview").replaceChildren();
   if (e.target.id === "topicSearch") filterTopics();
 };
 document.onchange = (e) => {
