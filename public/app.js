@@ -135,11 +135,11 @@ ${[35, 68, 101, 133].map((r) => `<circle r="${r}" stroke-dasharray="${r === 133 
 <div class="row"><p>资料保存在本机。仅主动选用 AI 时，将摘要或所选段落交给已配置的服务。</p><button>解析课程资料 →</button></div></form>`;
 }
 function scopeView() {
-  return `<div class="box"><small>01 / 核对输入</small><h2>资料与范围</h2>${c.files.map((f) => `<details ${f.warnings.length ? "open" : ""}><summary>${h(f.name)} · ${c.pages.filter((p) => p.file === f.id).length} 段</summary><p class="warn">${h(f.warnings.join("；") || "已读取文本，图片与公式请核对原文。")}</p></details>`).join("")}
+  return `<div class="box"><small>01 / 核对输入</small><h2>资料与范围</h2>${c.files.map((f) => `<details ${f.warnings.length ? "open" : ""}><summary>${h(f.name)} · ${h(f.report.status)} · ${c.pages.filter((p) => p.file === f.id).length} 段</summary><p class="warn">${h([f.report.reason, ...f.warnings].join("；"))}</p></details>`).join("")}
 <form id="scope" class="row"><input name="scope" value="${h(c.scope)}" placeholder="第1～6章，第4章不考浮点数"><button class="ghost">重新识别</button></form>
 <p>可填写「只考 3.2」或「第1～6章，第4章不考浮点数」。排除标题会沿用到下一处章节标题，请核对未标明小节的续页。</p></div>
 <form id="confirm" class="box"><div class="row"><h2>确认纳入内容</h2><div>${btn("全选", "all", "", "link") + btn("清空", "none", "", "link")}</div></div>
-${c.pages.map((p) => `<div class="part"><label><input type="checkbox" name="ids" value="${p.id}" ${p.on ? "checked" : ""}><b>${p.section || (p.ch ? "第 " + p.ch + " 章" : "章号未知")}</b> · ${h(p.reason)}${p.unverified ? " · 待校对，仅阅读" : ""}</label><p>${p.hidePreview ? "含练习原题，展开后将记录查看。" : h(p.text.slice(0, 90))}</p>${ref(p)}</div>`).join("")}
+${c.pages.map((p) => `<div class="part"><label><input type="checkbox" name="ids" value="${p.id}" ${p.unverified ? "disabled" : ""} ${p.on ? "checked" : ""}><b>${p.section || (p.ch ? "第 " + p.ch + " 章" : "章号未知")}</b> · ${h(p.reason)}${p.unverified ? " · 待校对，仅阅读" : ""}</label><p>${p.hidePreview ? "含练习原题，展开后将记录查看。" : h(p.text.slice(0, 90))}</p>${ref(p)}</div>`).join("")}
 <div class="row sticky"><b id="count">已选 ${c.pages.filter((p) => p.on).length} 段</b><button>确认范围，生成导读 →</button></div></form>`;
 }
 function overview() {
@@ -169,7 +169,7 @@ function learn() {
   let content = "";
   if (l.stage === "lesson") {
     const ex = l.example;
-    content = `${l.explanation ? `<aside class="ai-note"><small>AI 补充讲解 · 请对照原文</small><h3>${h(l.explanation.title)}</h3><p>${h(l.explanation.intro)}</p><ul>${l.explanation.points.map((t) => "<li>" + h(t) + "</li>").join("")}</ul></aside>` : ""}<p class="intro">${h(l.intro)}</p><ol>${l.points.map((s) => `<li>${h(s)}</li>`).join("")}</ol>${ref(p)}
+    content = `${l.remedy ? `<aside class="tip"><strong>补习错步 · ${h(l.remedy.field)}</strong><p>${h(l.remedy.rule)}</p><p>${h(l.remedy.check)}</p><em>原答案已保留。此次重做单独记录，下一道新题再验证。</em></aside>` : ""}${l.explanation ? `<aside class="ai-note"><small>AI 补充讲解 · 请对照原文</small><h3>${h(l.explanation.title)}</h3><p>${h(l.explanation.intro)}</p><ul>${l.explanation.points.map((t) => "<li>" + h(t) + "</li>").join("")}</ul></aside>` : ""}<p class="intro">${h(l.intro)}</p><ol>${l.points.map((s) => `<li>${h(s)}</li>`).join("")}</ol>${ref(p)}
  ${
    ex
      ? `<article><small>例题拆解</small><h3>${h(ex.prompt)}</h3><ol>${[
@@ -184,12 +184,17 @@ function learn() {
  <div class="row">${list.ai ? btn("生成本段 AI 精讲", "ai", p.id, "ghost") : btn("换一段资料", "guide", "", "link")}${ex ? btn(l.resume ? "回到原题 →" : "独立做一道新题 →", "practice") : btn("查看复习计划", "plan")}</div>`;
   } else if (l.stage === "practice")
     content = `<article><small>${l.answerSeen ? "已看同题答案 · 仅作练习" : l.repeat || l.promptSeen ? "已见题 · 本次重练" : l.helpLevel ? "已使用帮助" : l.index ? "换题验证" : "独立练习"}</small><h3>${h(q.prompt)}</h3></article>
-    ${l.hint ? `<p class="tip">${h(l.hint)}</p>` : ""}
+    ${
+      l.hints.length && !l.hintsHidden
+        ? `<aside class="tip">${l.hints.map((x) => `<p><strong>${h(x.title)}</strong>　${h(x.text)}</p>`).join("")}
+      <div class="row">${l.nextHint ? btn("下一步 · " + l.nextHint, "hint", "", "ghost") : ""}${btn("收起提示，返回原题", "toggleHints", "", "link")}</div></aside>`
+        : ""
+    }
     ${l.solution ? `<article><strong>参考答案：${h(l.solution.answers.join(" / "))}</strong><ol>${l.solution.steps.map((s) => "<li>" + h(s) + "</li>").join("")}</ol></article>` : ""}
     <form id="answer"><div class="cols">${q.fields.map((f, i) => `<label>${h(f)}<input required name="answers" maxlength="300" autocomplete="off" value="${h(l.draft[i])}"></label>`).join("")}</div>
     <label>提交前有多大把握？ <select name="confidence"><option value="0">暂不记录</option><option value="1">完全靠猜</option><option value="2">不太确定</option><option value="3">比较确定</option><option value="4">非常确定</option></select></label>
     ${l.planned ? '<label>本题实际用时（分钟）<input type="number" name="minutes" min="1" max="1440" placeholder="留空按打开题目至提交计时，含离开时间"></label>' : ""}
-    <div class="row practice-actions"><div>${btn("看不懂题 · 第一步", "hint", "", "ghost")}${btn("回看讲义", "review", "", "link")}${l.solution ? "" : btn("查看本题解析", "solution", "", "link")}</div><button>提交答案 →</button></div></form>`;
+    <div class="row practice-actions"><div>${!l.hints.length ? btn("看不懂题 · 第一步", "hint", "", "ghost") : l.hintsHidden ? btn("展开提示", "toggleHints", "", "ghost") : ""}${btn("回看讲义", "review", "", "link")}${l.solution ? "" : btn("查看本题解析", "solution", "", "link")}</div><button>提交答案 →</button></div></form>`;
   else {
     const { errors, answers, correct, steps, independent, confidence } =
       l.result;
@@ -198,7 +203,7 @@ function learn() {
       ${errors.map((e) => `<h3>${h(e.name)}：${h(e.given)} → ${h(e.answer)}</h3><p>${h(e.help)}</p>`).join("")}
       ${steps?.length ? `<details><summary>查看完整步骤</summary><ol>${(l.method === "cache" ? [...steps].reverse() : steps).map((t) => "<li>" + h(t) + "</li>").join("")}</ol></details>` : ""}</article>
       <p class="tip">${errors.length ? (confidence >= 3 ? "先核对自己选用的方法与适用条件，再做一题。" : "先回看出错的这一步，再独立换题验证。") : !independent || confidence === 1 ? "需要再用未见过的题目独立验证。" : l.result.delayed ? "本次间隔复测通过。" : c.exam && c.history.at(-1).at + 86400000 >= c.exam.exam ? "距考试不足一次完整的 24 小时间隔，考前无法完成延迟复测。" : "24 小时后可复测，具体安排请查看突击计划。"}</p>
-      <div class="row">${btn("回看讲义", "review", "", "ghost") + btn("查看盲区", "radar", "", "link") + btn(errors.length ? "已补习，换题验证 →" : "继续练习 →", "next")}</div>`;
+      <div class="row">${(errors.length ? btn("补习错步并重做原题", "remedy", "", "ghost") : btn("回看讲义", "review", "", "ghost")) + btn("查看盲区", "radar", "", "link") + btn(errors.length ? "已补习，换题验证 →" : "继续练习 →", "next")}</div>`;
   }
   return `<section class="box"><small>${l.stage === "practice" ? "使用提示、回看讲义或查看解析后，本题不计独立通过" : h(l.source)}</small><h2>${l.stage === "practice" ? "试着自己做一遍" : h(l.concept)}</h2>${content}</section>`;
 }
@@ -219,6 +224,7 @@ function attemptLabel(r) {
     [
       r.repeat ? "重练" : r.promptSeen ? "已见题" : "",
       r.hintUsed || r.helpLevel === 1 ? "提示" : "",
+      r.manual ? "查阅手册" : "",
       r.reviewed ? "回看讲义" : "",
       r.answerSeen ? "已看答案或解析" : "",
       r.confidence === 1 ? "猜测" : "",
@@ -297,9 +303,25 @@ document.onclick = (e) => {
         return upload(f);
       }
       if (a === "new") return load();
+      if (a === "manual") {
+        const { version, markdown } = await api("action", {
+          course: c.id,
+          version: c.version,
+          action: a,
+        });
+        c.version = version;
+        const link = document.createElement("a");
+        link.download = "考试常见题型与解题方法手册.md";
+        link.href = URL.createObjectURL(
+          new Blob([markdown], { type: "text/markdown;charset=utf-8" }),
+        );
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+        return;
+      }
       if (a === "all" || a === "none") {
         document
-          .querySelectorAll("[name=ids]")
+          .querySelectorAll("[name=ids]:enabled")
           .forEach((x) => (x.checked = a === "all"));
         return count();
       }
@@ -317,7 +339,7 @@ document.onclick = (e) => {
           "plan",
         );
       }
-      if (["hint", "review", "solution"].includes(a))
+      if (["hint", "review", "solution", "toggleHints"].includes(a))
         return action(a, c.practicing ? draft() : {});
       if (
         ["scope", "guide", "history", "learn", "map", "plan", "radar"].includes(
@@ -377,6 +399,12 @@ document.onsubmit = (e) => {
         "map",
       );
     switch (e.target.id) {
+      case "priority":
+        return action(
+          "priority",
+          { roles: Number(f.get("roles")), papers: Number(f.get("papers")) },
+          "map",
+        );
       case "schedule":
         return action("plan", { config: planConfig(f) }, "plan");
       case "upload":

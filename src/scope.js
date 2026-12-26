@@ -1,4 +1,46 @@
 import { studyText } from "./assignment.js";
+import { detect } from "./methods.js";
+export function pendingReview(row) {
+  return !row.checked && (!!row.ocr || !!row.error || /�|□{2,}/.test(row.text));
+}
+
+export function importReport(file) {
+  if (file.duplicate)
+    return { status: "重复", reason: "相同内容已入库，不重复计数" };
+  if (file.failed)
+    return {
+      status: "失败",
+      reason: file.warnings?.join("；") || "无法读取文件",
+    };
+  const missing = file.results.filter((row) => !row.text?.trim()).length;
+  const pending = file.results.filter(
+    (row) => row.text?.trim() && pendingReview(row),
+  ).length;
+  const reasons = [];
+  if (missing) reasons.push(missing + " 处无可读文字");
+  if (pending) reasons.push(pending + " 处待校对");
+  const affected = file.results.filter(
+    (row) => !row.text?.trim() || pendingReview(row),
+  );
+  if (affected.length)
+    reasons.push(
+      "位置 " +
+        affected
+          .slice(0, 8)
+          .map((row) => row.loc)
+          .join("、") +
+        (affected.length > 8 ? " 等" : ""),
+    );
+  if (file.packet?.missing) reasons.push("缺失 " + file.packet.missing + " 项");
+  if (file.packet?.layout?.partial) reasons.push("仅导入选区");
+  if (file.warnings?.some((x) => /解析失败|跳过|未能|截断/.test(x)))
+    reasons.push("部分内容未能读取，请查看警告");
+  if (!file.results.length) reasons.push("没有可读段落");
+  return {
+    status: reasons.length ? "部分成功" : "成功",
+    reason: reasons.join("；") || "可读内容已导入",
+  };
+}
 const digit = "零一二三四五六七八九";
 function num(s) {
   if (/^\d+$/.test(s)) return Number(s);
@@ -70,6 +112,22 @@ function sectionOf(text, ch) {
   const section = text.match(sectionHeading);
   return section ? [ch, num(section[1])] : null;
 }
+// Preserve chapter context and row coordinates. Do not split decimals or options.
+function questionBlocks(block) {
+  const starts = [
+    ...block.matchAll(
+      /(?:^|[\n；;。！？?!]|[ \t]+)[ \t]*(?=第\s*\d{1,3}\s*题|\d{1,3}(?:[、）)]|[.．](?!\d))|[（(]\d{1,3}[)）])/g,
+    ),
+  ];
+  if (starts.length < 2) return [block];
+  const cuts = [
+    0,
+    ...starts.slice(1).map((m) => m.index + m[0].length),
+    block.length,
+  ];
+  const parts = cuts.slice(1).map((end, i) => block.slice(cuts[i], end));
+  return new Set(parts.map(detect).filter(Boolean)).size >= 2 ? parts : [block];
+}
 export function chapters(files, input) {
   let { inc, exc, terms, sections, excludedSections } = rules(input),
     list = [];
@@ -86,7 +144,7 @@ export function chapters(files, input) {
       const { loc, page, cell, box, ocr, checked } = row;
       const text = studyText(row);
       let blockNo = 0;
-      for (const block of text.split(heading)) {
+      for (const block of text.split(heading).flatMap(questionBlocks)) {
         if (!block.trim()) continue;
         blockNo++;
         const head = block.match(new RegExp("^\\s*第\\s*(" + n + ")\\s*章"));
@@ -148,7 +206,7 @@ export function chapters(files, input) {
             reason =
               sections.size && !sectionId ? "小节未知，请确认" : "范围外";
           else if (conflict) reason = "文件名与正文冲突，请确认";
-          const unverified = !checked && (!!ocr || /�|□{2,}/.test(raw));
+          const unverified = pendingReview(row);
           let prev = list.at(-1);
           if (
             prev &&
@@ -159,6 +217,11 @@ export function chapters(files, input) {
             prev.unverified === unverified &&
             prev.text.length + raw.length < 950 &&
             /^(段|非空段落)/.test(loc) &&
+            !(
+              detect(raw) &&
+              detect(prev.text) &&
+              detect(raw) !== detect(prev.text)
+            ) &&
             !head &&
             !en &&
             !sub
@@ -183,7 +246,7 @@ export function chapters(files, input) {
             ch,
             section: sectionId,
             reason,
-            on: reason === "纳入",
+            on: !unverified && reason === "纳入",
           });
         }
       }

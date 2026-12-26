@@ -1,3 +1,6 @@
+.paper-target[hidden] {
+  display: none;
+}
 #nav > .row {
   gap: 10px;
 }

@@ -54,9 +54,15 @@ export const methods = {
     30,
     "先圈出能推出空串的符号。按各候选式能读到的首符号填列，能推出空串时还要看左侧非终结符的 FOLLOW。",
   ],
+  firstDefinition: [
+    "FIRST 集的定义",
+    "记忆",
+    8,
+    "先区分开头和后继。FIRST 关注能出现在串首的终结符，还要考虑是否能推出空串。",
+  ],
   first: [
     "FIRST 与 FOLLOW 集",
-    "应用",
+    "计算",
     20,
     "FIRST 表示开头可能出现什么，FOLLOW 表示某非终结符后面能紧跟什么。空串 ε 不属于 FOLLOW。",
   ],
@@ -86,7 +92,16 @@ export function detect(text) {
   }
   if (/入栈|出栈|后进先出|先进后出/.test(t) && t.includes("栈")) return "stack";
   if (/LL\s*\(\s*1\s*\)|预测分析表/i.test(t)) return "ll";
-  if (/FIRST|FOLLOW/i.test(t) && /文法|产生式|空串|符号|集|求解/.test(t))
+  if (
+    /FIRST/i.test(t) &&
+    !/FOLLOW|计算|求出|求解|求\s*FIRST/i.test(t) &&
+    /定义|含义|概念|什么是|何谓|名词解释|背诵/.test(t)
+  )
+    return "firstDefinition";
+  if (
+    /FIRST|FOLLOW/i.test(t) &&
+    /文法|产生式|空串|符号|集|求解|求|计算/.test(t)
+  )
     return "first";
   if (/NFA|非确定.{0,3}自动机/i.test(t) && /DFA|确定化|子集构造/i.test(t))
     return "nfa";
@@ -157,6 +172,36 @@ function grammar(i, table) {
   };
 }
 function problem(key, i) {
+  if (key === "firstDefinition") {
+    const [prompt, answer, reason] = [
+      [
+        "文法符号串能够推出空串时，FIRST 集中应补入哪个符号？用希腊字母表示。",
+        "ε",
+        "可空表示能推导出长度为零的串，记作 ε。",
+      ],
+      [
+        "表示一个符号串可能以哪些终结符开头的集合叫什么？填大写英文名称。",
+        "FIRST",
+        "从推导结果的开头取终结符，可空时还包括 ε。",
+      ],
+      [
+        "若一个符号串不能推出空串，它的 FIRST 集能包含 ε 吗？填能或不能。",
+        "不能",
+        "ε 属于 FIRST 的充要条件是该串可空。",
+      ],
+      [
+        "通常定义下，FIRST 集中除了可能的 ε，其余元素属于终结符还是非终结符？",
+        "终结符",
+        "继续展开开头的非终结符，直至确定能读到的首个终结符。",
+      ],
+    ][i];
+    return {
+      prompt,
+      fields: ["术语或符号"],
+      answers: [answer],
+      steps: [reason],
+    };
+  }
   if (key === "cacheRole") {
     const same = i % 2 === 0;
     const address = 64 * (i + 1);
@@ -344,6 +389,10 @@ export function lessonFor(key) {
       "把预测分析表想成按两条线索查阅的索引。行是待展开的非终结符，列是下一个输入字符。",
       "FIRST 是推导串可能的首符号，FOLLOW 是能紧随非终结符的终结符或结束标志。ε 不占输入列。同格出现两个不同产生式说明文法有冲突。",
     ],
+    firstDefinition: [
+      "FIRST 记录从一个符号串出发，经过推导后最先可能读到哪些终结符。",
+      "如果整个串能推出空串，集合还包括 ε。这里只考定义，集合计算要另做验证。",
+    ],
     first: [
       "读一句话时，先看它能以什么词开头，再看哪个词可以接在它后面。",
       "求序列的 FIRST 时，只有前面的符号可空，才继续看下一项。右侧余串可空时要继承左部的 FOLLOW。",
@@ -362,7 +411,10 @@ export function lessonFor(key) {
     intro: teaching[0],
     points: [hint, teaching[1]],
     example: problem(key, 0),
-    questions: Array.from({ length: 11 }, (_, i) => problem(key, i + 1)),
+    questions: Array.from(
+      { length: key === "firstDefinition" ? 3 : 11 },
+      (_, i) => problem(key, i + 1),
+    ),
     source: "本地方法课 · 按题目条件计算",
     method: key,
   };

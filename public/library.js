@@ -243,7 +243,7 @@ function renderEvidence(openId) {
       Object.entries(l.fields)
         .map(
           ([key, rows]) =>
-            `<h4>${h(key)}</h4>${rows.map((r) => `<p>${h(r.text)} ${r.unverified ? " · OCR 待核" : ""} ${source(r)}</p>`).join("")}`,
+            `<h4>${h(key)}</h4>${rows.map((r) => `<p>${h(r.text)} ${r.unverified ? " · 待校对" : ""} ${source(r)}</p>`).join("")}`,
         )
         .join("") || "没有可识别的实验字段，请在下方选择原件核对。"
     }</details>`,
@@ -295,13 +295,17 @@ function report() {
   catalog();
   $("issues").innerHTML =
     c.files
-      .filter((v) => v.warnings.length || v.similar)
       .map(
         (v) =>
           "<li>" +
           h(v.path || v.name) +
           " · " +
-          h(v.warnings.join("；")) +
+          h(v.report.status) +
+          " · " +
+          h(v.report.reason) +
+          (v.warnings.length && v.report.status !== "失败"
+            ? " · " + h(v.warnings.join("；"))
+            : "") +
           (v.similar ? " · 近似 " + h(v.similar) : "") +
           "</li>",
       )
@@ -329,7 +333,7 @@ function catalog() {
     )
     .map(
       (x) =>
-        `<button class="${f?.id === x.id ? "active" : ""}" data-file="${x.id}">${h(x.name)}<em>${h(x.source)} · ${x.parts} 段 ${x.failed ? "读取失败" : x.hold ? "隔离" : x.main ? "主资料" : x.ocr ? "OCR 待核" : x.warnings.length ? "需核对" : ""}</em></button>`,
+        `<button class="${f?.id === x.id ? "active" : ""}" data-file="${x.id}">${h(x.name)}<em>${h(x.source)} · ${x.parts} 段 · ${h(x.report.status)} ${x.failed ? "读取失败" : x.hold || x.overlap ? "隔离" : x.main ? "主资料" : ""}</em></button>`,
     )
     .join("");
 }

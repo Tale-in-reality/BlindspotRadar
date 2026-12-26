@@ -1,5 +1,5 @@
 // Required edges are stored as target -> prerequisites. Recompute only on in-scope topics.
-const builtIn = { ll: "first", series: "ohm" };
+const builtIn = { ll: "first", first: "firstDefinition", series: "ohm" };
 export function linkTopics(topics, overrides = {}) {
   const ids = new Set(topics.map((t) => t.id));
   const byMethod = new Map(

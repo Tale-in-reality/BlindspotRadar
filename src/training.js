@@ -1,6 +1,6 @@
 import { grade } from "./learn.js";
 import { availableLesson, hash, matches } from "./questions.js";
-import { methods } from "./methods.js";
+import { coaching, guidance } from "./coaching.js";
 import { sourceRef, questionKey, topicInfo, revision } from "./topics.js";
 
 export function materialFor(p, c) {
@@ -23,6 +23,7 @@ export function current(l) {
 }
 export function startQuestion(c, l, advance = false) {
   if (!l?.questions.length) throw Error("本段没有可核验的练习");
+  delete l.remedy;
   if (advance) {
     l.index++;
     delete l.session;
@@ -51,6 +52,38 @@ export function startQuestion(c, l, advance = false) {
     c.seen = [...seen];
   }
   l.stage = "practice";
+}
+
+// Keep the submitted attempt immutable. Corrections are a separate, assisted
+// session on the same question, followed by the normal unseen-question search.
+export function revisitError(l) {
+  if (l?.stage !== "result" || !l.result.errors.length)
+    throw Error("请从错题进入补习");
+  const q = current(l);
+  const mistake = l.result.errors[0];
+  const card = coaching[l.method];
+  const focus = {
+    first: mistake.name.startsWith("FOLLOW") ? 2 : 1,
+    ll: mistake.answer === "ε" ? 2 : mistake.answer === "×" ? 0 : 1,
+    nfa: mistake.name.includes("初始 ε") ? 0 : 1,
+  }[l.method];
+  l.remedy = {
+    field: mistake.name,
+    rule: card?.steps[focus] || l.points[0] || l.intro,
+    check: card?.check || mistake.help,
+  };
+  l.session = {
+    key: questionKey(q),
+    repeat: true,
+    started: Date.now(),
+    reviewed: true,
+    helpLevel: 2,
+    draft: [...l.result.answers],
+    confidence: null,
+  };
+  l.stage = "lesson";
+  l.openedAt ??= Date.now();
+  delete l.result;
 }
 export function recordExposure(c, text) {
   for (const { key, solution } of matches(text)) {
@@ -99,7 +132,11 @@ export function saveDraft(l, b) {
 export function requestHelp(l, b) {
   saveDraft(l, b);
   const s = l.session;
-  if (b.action === "hint") s.hintUsed = true;
+  if (b.action === "hint") {
+    s.hintUsed = true;
+    s.hintStep = Math.min(coaching[l.method] ? 5 : 1, (s.hintStep || 0) + 1);
+    s.hintsHidden = false;
+  }
   if (b.action === "review") s.reviewed = true;
   if (b.action === "solution") s.solution = true;
   s.helpLevel = Math.max(
@@ -111,6 +148,9 @@ export function practiceView(c, l) {
   const q = current(l);
   const topic = c.plan && topicInfo(c, c.pages[c.active]).id;
   const { repeat, draft, helpLevel, key } = l.session;
+  const shown = l.session.hintUsed || helpLevel === 1;
+  const hints = shown ? guidance(c, l, q) : [];
+  const step = Math.min(l.session.hintStep || 1, hints.length);
   return {
     id: c.id,
     name: c.name,
@@ -134,11 +174,10 @@ export function practiceView(c, l) {
       solution: l.session.solution
         ? { answers: q.answers, steps: q.steps }
         : undefined,
-      hint:
-        l.session.hintUsed || helpLevel === 1
-          ? methods[l.method]?.[3] ||
-            "先回忆原文中对这个词的定义。若看过原文，再换一道题独立验证。"
-          : null,
+      hint: hints[step - 1]?.text ?? null,
+      hints: hints.slice(0, step),
+      nextHint: hints[step]?.title,
+      hintsHidden: l.session.hintsHidden,
     },
   };
 }
@@ -198,7 +237,9 @@ export function submit(c, l, b, now = Date.now()) {
     promptSeen,
     answerSeen,
     hintUsed: !!hintUsed || helpLevel === 1,
+    hintStep: l.session.hintStep || (hintUsed || helpLevel === 1 ? 1 : 0),
     reviewed: !!reviewed,
+    manual: !!l.session.manual,
     solution: !!solution,
     confidence,
     repeat,

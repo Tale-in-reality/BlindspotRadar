@@ -20,16 +20,22 @@ import {
   tagBatch,
   revision,
   topicInfo,
+  priorityRules,
+  changeRules,
+  overrideRank,
 } from "./topics.js";
 import { matches } from "./questions.js";
 import { paperEvidence, isolation } from "./papers.js";
 import { homework, linkAnswer } from "./homework.js";
 import { labs } from "./labs.js";
+import { importReport } from "./scope.js";
+import { manual } from "./manual.js";
 import { configuration, finishTask, replan, planCourses } from "./planner.js";
 import {
   current,
   materialFor,
   practiceView,
+  revisitError,
   requestHelp,
   saveDraft,
   recordExposure,
@@ -60,10 +66,10 @@ function read(id) {
         "null",
     ),
   );
-  if (course && course.studySchema < 4) {
+  if (course && course.studySchema < 5) {
     rebuild(course);
     refreshPlan(course);
-    course.studySchema = 4;
+    course.studySchema = 5;
   }
   return course;
 }
@@ -148,6 +154,7 @@ function view(c, library = false, calculated, browse = false) {
     })),
     overview: c.overview,
     papers: library ? undefined : paperEvidence(c),
+    priority: priorityRules(c),
     homework: library ? homework(c) : undefined,
     labs: library ? labs(c) : undefined,
     topics,
@@ -183,6 +190,7 @@ function view(c, library = false, calculated, browse = false) {
       }),
     files: c.files.map(({ results, originalResults, ...f }) => ({
       ...f,
+      report: importReport({ ...f, results }),
       packet:
         hidden.has(f.id) || f.duplicate || !f.packet
           ? undefined
@@ -244,7 +252,7 @@ async function upload(r) {
     : {
         id: randomUUID(),
         version: 0,
-        studySchema: 4,
+        studySchema: 5,
         name,
         scope,
         start,
@@ -284,6 +292,17 @@ async function update(c, b) {
   const p = Number.isInteger(b.id) ? c.pages[b.id] : null,
     L = c.lessons[c.active];
   switch (b.action) {
+    case "manual": {
+      const { included, markdown } = manual(c);
+      for (const l of Object.values(c.lessons)) {
+        if (l.session && included.has(l.method)) {
+          l.session.manual = true;
+          l.session.helpLevel = Math.max(2, l.session.helpLevel);
+        }
+      }
+      commit(c, false);
+      return { version: c.version, markdown };
+    }
     case "linkAnswer":
       linkAnswer(c, b.question, b.choice);
       break;
@@ -295,12 +314,12 @@ async function update(c, b) {
       updateLinks(c, analyze(c), b.topic, b.required);
       break;
     }
+    case "priority":
+      changeRules(c, b.roles, b.papers);
+      break;
     case "rank": {
       const t = analyze(c).find((t) => t.id === b.topic);
-      if (!t || !["", "S", "A", "B", "C"].includes(b.rank))
-        throw Error("考点或分级不存在");
-      c.ranks ??= {};
-      c.ranks[t.id] = b.rank;
+      overrideRank(c, t, b.rank);
       break;
     }
     case "label": {
@@ -446,7 +465,9 @@ async function update(c, b) {
       {
         let ids = new Set(b.ids);
         c.overview = null;
-        for (let p of c.pages) p.on = ids.has(p.id);
+        if (c.pages.some((p) => p.unverified && ids.has(p.id)))
+          throw Error("请先在资料中心校对待核对内容");
+        for (let p of c.pages) p.on = !p.unverified && ids.has(p.id);
         c.groups = guide(c.pages.filter((p) => p.on));
         if (!c.groups.length) throw Error("至少纳入一段可读资料");
         c.active = null;
@@ -455,7 +476,8 @@ async function update(c, b) {
     case "open":
     case "train":
     case "ai": {
-      if (!c.groups.length || !p?.on) throw Error("请先确认范围");
+      if (!c.groups.length || !p?.on || p.unverified)
+        throw Error("请先确认范围并校对原文");
       let l = c.lessons[p.id];
       if (!l)
         l = c.lessons[p.id] = {
@@ -482,6 +504,7 @@ async function update(c, b) {
         l.stage = "lesson";
       }
       c.active = p.id;
+      if (l.stage === "lesson") l.openedAt ??= Date.now();
       if (l.questions.length) c.first ??= Date.now();
       break;
     }
@@ -496,7 +519,7 @@ async function update(c, b) {
           lesson.stage === "practice" &&
           topicInfo(c, c.pages[id]).id === topicInfo(c, p).id
         )
-          requestHelp(lesson, { action: "hint" });
+          if (!lesson.session.hintUsed) requestHelp(lesson, { action: "hint" });
       }
       break;
     case "source":
@@ -506,6 +529,10 @@ async function update(c, b) {
     case "draft":
     case "browse":
       saveDraft(L, b);
+      break;
+    case "toggleHints":
+      saveDraft(L, b);
+      L.session.hintsHidden = !L.session.hintsHidden;
       break;
     case "solution":
     case "hint":
@@ -519,6 +546,9 @@ async function update(c, b) {
       finishTask(c, topic, Date.now(), minutes);
       break;
     }
+    case "remedy":
+      revisitError(L);
+      break;
     case "review":
       if (!L) throw Error("请先选择课堂");
       if (L.stage === "practice") requestHelp(L, b);
@@ -527,6 +557,7 @@ async function update(c, b) {
         delete L.result;
       }
       L.stage = "lesson";
+      L.openedAt ??= Date.now();
       break;
     case "next":
       if (L?.stage !== "result") throw Error("请先提交答案");
@@ -544,7 +575,7 @@ async function update(c, b) {
   const active = c.lessons[c.active];
   if (
     active?.stage === "lesson" &&
-    ["open", "review", "ai"].includes(b.action)
+    ["open", "review", "ai", "remedy"].includes(b.action)
   ) {
     recordExposure(
       c,
@@ -566,6 +597,7 @@ async function update(c, b) {
     "plan",
     "finish",
     "rank",
+    "priority",
     "label",
     "require",
   ].includes(b.action);
@@ -583,6 +615,7 @@ async function update(c, b) {
     [
       "browse",
       "rank",
+      "priority",
       "require",
       "label",
       "plan",

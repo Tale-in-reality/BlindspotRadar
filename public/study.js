@@ -43,6 +43,24 @@ function rankBadge(t) {
 }
 function paperView() {
   if (!c.papers?.length) return "";
+  const byPage = new Map(c.topics.flatMap((t) => t.refs.map((r) => [r.id, t])));
+  const targets = (q) => [
+    ...new Set(
+      q.refs
+        .map((r) => byPage.get(r.page))
+        .filter((t) => t && q.methods.includes(t.method)),
+    ),
+  ];
+  function practiceLinks(q) {
+    const ts = targets(q);
+    if (!ts.length) return "<em>训练方法待核对</em>";
+    return ts
+      .map(
+        (t) =>
+          `<div class="row paper-target" data-training="${t.id}"><span>${h(t.name)} · ${t.abilities.join(" / ")}</span>${starter(t, t.canPractice ? "练习同类题" : "阅读材料")}</div>`,
+      )
+      .join("");
+  }
   return `<details class="paper-list"><summary>试卷分析 · ${c.papers.length} 套</summary>
   <p>只汇总已纳入、可核验的段落。综合题有总分时只计一次，未知分值不参与合计。</p>
   ${c.papers
@@ -55,8 +73,9 @@ function paperView() {
       .map(
         (
           q,
-        ) => `<details><summary>${h(q.section || "")} ${q.number ? "第 " + h(q.number) + " 题" : "题号待核对"} · ${h(q.type || "题型待核对")} · ${q.points === null ? "分值待核对" : q.points + " 分"}</summary>
+        ) => `<details class="paper-question"><summary>${h(q.section || "")} ${q.number ? "第 " + h(q.number) + " 题" : "题号待核对"} · ${h(q.type || "题型待核对")} · ${q.points === null ? "分值待核对" : q.points + " 分"}</summary>
     <p>${h(q.stem)}</p>${q.children.map((s) => "<p>（" + h(s.number) + "）" + h(s.stem) + (s.points === null ? "" : " · " + s.points + " 分") + "</p>").join("")}
+    ${practiceLinks(q)}
     ${q.refs.map((r) => ref(c.pages[r.page])).join("")}</details>`,
       )
       .join("")}</article>`,
@@ -69,6 +88,12 @@ function mapView() {
   return `<div class="box study"><small>从资料到考点</small><h2>考点地图</h2>
     <p>仅统计范围内的材料。优先级依据原文强调、来源种类和练习线索，出现次数不代表命题概率。</p>
     ${paperView()}
+    <details><summary>分级规则 · 第 ${c.priority.version} 版</summary>
+    <p>原文强调或来源种类达到门槛时标 S。其余考点有作业、多份资料（至少一份非试卷）或达到试卷门槛时标 A。拓展和选读标 C，其余标 B。手动调整优先，选择「自动」可撤销。</p>
+    <form class="row" id="priority"><label>S 级最少来源种类<input required type="number" name="roles" min="2" max="6" value="${c.priority.roles}"></label>
+    <label>A 级最少试卷套数<input required type="number" name="papers" min="1" max="99" value="${c.priority.papers}"></label><button class="ghost">保存分级规则</button></form>
+    <em>本课默认值为 3 类来源、1 套试卷。修改会同步更新复习计划。</em></details>
+    <div class="row">${btn("导出方法手册（Markdown）", "manual", "", "ghost")}<em>包含范围内的本地方法和例题。导出后，相关在答题目记为已借助手册。</em></div>
     <div class="filterbar"><input type="search" id="topicSearch" aria-label="搜索考点" placeholder="搜索考点或资料名">
     <select id="ability" aria-label="能力筛选"><option value="">全部能力</option>${["记忆", "理解", "计算", "应用", "综合"].map((a) => "<option>" + a + "</option>").join("")}</select>
     <select id="tier" aria-label="按优先级筛选"><option value="">全部优先级</option>${[..."SABC"].map((a) => "<option>" + a + "</option>").join("")}</select></div>
@@ -82,6 +107,7 @@ function mapView() {
       ${t.needed.length ? '<p class="muted">必要前置 · ' + t.needed.map((k) => h(ts[numbers.get(k) - 1].name)).join("、") + "</p>" : ""}
       ${t.missing ? '<p class="warn">一个前置已离开当前范围，请重新设置。</p>' : ""}
       <details><summary>核对 ${t.refs.length} 处来源与分级</summary>
+        ${t.adjustments.map((x) => `<p><em>${when(x.at)} · 第 ${x.version} 版自动 ${h(x.auto)} · 人工调整 ${h(x.from || "自动")} → ${h(x.to || "自动")}</em></p>`).join("")}
         <div class="row"><label>调整优先级 <select data-rank="${t.id}"><option value="">自动 · ${t.auto}</option>${[..."SABC"].map((a) => `<option ${a === t.rank && t.reason.startsWith("手动") ? "selected" : ""}>${a}</option>`).join("")}</select></label></div>
         <form class="row prereq" data-topic-id="${t.id}"><label>必要前置编号 · ${t.manual ? "手动" : "自动建议"}<input name="required" value="${t.needed.map((k) => numbers.get(k)).join(",")}" placeholder="多个用逗号分隔，留空移除"></label><button class="ghost">更新前置</button></form>
         <p>按方法或章内标题归组。给不同资料填入相同名称可归到一起，留空恢复自动归类。</p>
@@ -101,6 +127,7 @@ function filterTopics() {
     ability = $("#ability").value,
     rank = $("#tier").value;
   let count = 0;
+  const selected = new Set();
   for (const row of document.querySelectorAll("[data-topic]")) {
     const t = c.topics[row.dataset.topic];
     row.hidden = !!(
@@ -111,8 +138,21 @@ function filterTopics() {
           x.toLowerCase().includes(q),
         ))
     );
-    if (!row.hidden) count++;
+    if (!row.hidden) {
+      count++;
+      selected.add(t.id);
+    }
   }
+  const filtering = !!(q || rank || ability);
+  for (const row of document.querySelectorAll(".paper-question")) {
+    const links = [...row.querySelectorAll("[data-training]")];
+    for (const link of links)
+      link.hidden = !selected.has(link.dataset.training);
+    row.hidden = filtering && !links.some((link) => !link.hidden);
+  }
+  for (const paper of document.querySelectorAll(".paper-list article"))
+    paper.hidden =
+      filtering && !paper.querySelector(".paper-question:not([hidden])");
   $("#topicCount").textContent = count
     ? "共 " + count + " 个考点"
     : "没有匹配的考点，请调整筛选条件。";

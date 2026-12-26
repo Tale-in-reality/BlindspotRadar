@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { parse } from "./parse.js";
 import { chapters } from "./scope.js";
 import { guide } from "./learn.js";
+import { detect } from "./methods.js";
 import { roleOf } from "./topics.js";
 import { indexPapers, isolation } from "./papers.js";
 import { studyCopy } from "./homework.js";
@@ -830,12 +831,12 @@ export function rebuild(c, reset = false) {
   const previous = new Map();
   for (const p of c.pages || []) {
     const k = JSON.stringify([p.file, p.loc, p.ch, p.offset || 0]);
-    if (!p.on) previous.set(k, false);
+    if (!p.on && !p.unverified) previous.set(k, false);
   }
   const old = new Map(
     c.pages?.map((p) => [
       [p.file, p.loc, p.text].join(":"),
-      { l: c.lessons[p.id], on: p.on, reason: p.reason },
+      { l: c.lessons[p.id], on: p.on, reason: p.reason, pending:p.unverified },
     ]),
   );
   const prior = c.pages?.[c.active],
@@ -884,7 +885,7 @@ export function rebuild(c, reset = false) {
   c.active = null;
   for (let p of c.pages) {
     let prev = old.get([p.file, p.loc, p.text].join(":"));
-    if (prev && !reset && prev.reason === p.reason) p.on = prev.on;
+    if (prev && !prev.pending && !p.unverified && !reset && prev.reason === p.reason) p.on = prev.on;
     else if (
       !reset &&
       previous.has(JSON.stringify([p.file, p.loc, p.ch, p.offset || 0]))
@@ -894,7 +895,7 @@ export function rebuild(c, reset = false) {
     }
     if (prev?.l && !blocked(JSON.stringify(prev.l)) && !p.unverified && !(prev.l.questions.length === 0 && p.on)) {
       const l = prev.l;
-      if (!poolChanged) c.lessons[p.id] = l;
+      if (!poolChanged && (l.method || "recall") === (detect(p.text) || "recall")) c.lessons[p.id] = l;
       else {
         const replacement = availableLesson(c,p);
         const q = l.questions[l.index % l.questions.length];

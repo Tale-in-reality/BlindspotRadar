@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { createServer } from "node:net";
@@ -83,6 +84,12 @@ try {
   const id = new URL(p.url()).searchParams.get("id");
   const read = async () =>
     await (await fetch(base + "/api/course?id=" + id)).json();
+  assert.equal(
+    await p.locator("#catalog button em").filter({ hasText: "成功" }).count(),
+    docs.length,
+  );
+  await p.locator("summary").filter({ hasText: "质量报告" }).click();
+  await see("可读内容已导入");
   await p.check("#holdBatch");
   await p.fill("#bundle", "预留组");
   await p.setInputFiles("#files", [
@@ -106,10 +113,26 @@ try {
   await shot("guide");
   await click("考点地图");
   await see("试卷 1 套 / 共 1 套");
+  await p.getByText("分级规则 · 第 1 版").click();
+  await p.fill("#priority [name=papers]", "2");
+  await click("保存分级规则");
+  await see("分级规则 · 第 2 版");
   await p.fill("#topicSearch", "LL(1)");
   await see("共 1 个考点");
   await p.locator(".topic:visible summary").first().click();
   assert.equal(await p.locator(".topic:visible .source").count(), 4);
+  await p.selectOption(".topic:visible [data-rank]", "B");
+  await p.waitForFunction(() =>
+    document.body.textContent.includes("人工调整 自动 → B"),
+  );
+  await p.fill("#topicSearch", "LL(1)");
+  await p.locator(".topic:visible summary").first().click();
+  await see("人工调整 自动 → B");
+  await p.selectOption(".topic:visible [data-rank]", "");
+  await p.waitForFunction(() =>
+    document.body.textContent.includes("人工调整 B → 自动"),
+  );
+  assert.equal((await read()).topics.find((t) => t.method === "ll").rank, "S");
   await shot("map");
   await click("突击计划");
   await p.fill("input[name=start]", "00:00");
@@ -123,6 +146,9 @@ try {
   const llrow = p.locator(".task").filter({ hasText: "LL(1)" });
   await llrow.locator("button").first().click();
   await see("例题拆解");
+  const opened = (await read()).topics.find((t) => t.method === "ll");
+  assert.equal(opened.state, "已接触");
+  assert.equal(opened.passed, 0);
   await click("独立做一道新题 →");
   await see("填写预测分析表");
   const compact = await read();
@@ -133,7 +159,21 @@ try {
   );
   await p.locator("[name=answers]").first().fill("cA");
   await click("看不懂题 · 第一步");
+  await see("用白话读题");
+  for (const title of ["已知与所求", "术语速查", "动手第一步", "同类例题"]) {
+    await click("下一步 · " + title);
+    await p.locator(".tip strong").filter({ hasText: title }).waitFor();
+    assert.doesNotMatch(
+      JSON.stringify(await read()),
+      /"answers"|"correct"|"steps"|"solution"/,
+    );
+  }
   await see("先圈出");
+  await click("收起提示，返回原题");
+  await p.reload();
+  await see("展开提示");
+  await click("展开提示");
+  await p.locator(".tip strong").filter({ hasText: "同类例题" }).waitFor();
   await click("回看讲义");
   await click("回到原题 →");
   await p.locator("#answer").waitFor();
@@ -151,6 +191,7 @@ try {
   await see("需要补习");
   data = await read();
   assert.equal(data.history[0].helpLevel, 2);
+  assert.equal(data.history[0].hintStep, 5);
   assert.equal(data.completed[0].minutes, 1);
   assert.equal(data.exam.budget, 239);
   assert.equal(data.history[0].independent, false);
@@ -203,6 +244,20 @@ try {
   await click("独立做一道新题 →");
   await p.locator("#answer").waitFor();
   assert.match((await read()).lesson.question.prompt, /主存 32 MB/);
+  await p.locator("[name=answers]").first().fill("13");
+  await click("考点地图");
+  const [download] = await Promise.all([
+    p.waitForEvent("download"),
+    click("导出方法手册（Markdown）"),
+  ]);
+  const handbook = fs.readFileSync(await download.path(), "utf8");
+  assert.match(handbook, /考试常见题型与解题方法手册/);
+  assert.match(handbook, /预测分析表/);
+  assert.doesNotMatch(handbook, /CANARY|主存 128 MB|主存 32 MB/);
+  await click("速成课堂");
+  await p.locator("#answer").waitFor();
+  assert.equal((await read()).lesson.helpLevel, 2);
+  assert.equal(await p.locator("[name=answers]").first().inputValue(), "13");
   await p.setViewportSize({ width: 1280, height: 900 });
   const cache = local({ text: "Cache 直接映射" }).questions;
   const begin = async (source) => {
@@ -412,6 +467,19 @@ try {
   await p.getByText("试卷分析 · 2 套").click();
   await see("已识别 10 分");
   await see("已识别 5 分");
+  await p
+    .locator(".paper-question summary")
+    .filter({ hasText: "10 分" })
+    .first()
+    .click();
+  await see("欧姆定律 · 计算");
+  await see("串联电路 · 计算");
+  assert.equal(await p.locator(".paper-target:visible").count(), 2);
+  await p.selectOption("#ability", "记忆");
+  assert.equal(await p.locator(".paper-target:visible").count(), 0);
+  await p.selectOption("#ability", "计算");
+  assert.equal(await p.locator(".paper-target:visible").count(), 2);
+  await p.selectOption("#ability", "");
   const evidence = await latest();
   assert.doesNotMatch(
     JSON.stringify(evidence),
@@ -426,6 +494,151 @@ try {
     assert.deepEqual(details.results, []);
   }
   assert.equal(evidence.files.filter((x) => x.hold || x.overlap).length, 3);
+  await click("＋ 新建课程");
+  await p.setInputFiles("#files", [
+    file(
+      "考法.txt",
+      "第2章 复习题\n1. 简述 FIRST 的定义。\n2. 求 FIRST 和 FOLLOW 集。\n3. 构造 LL(1) 预测分析表。\n4. 将 NFA 转 DFA。\n5. 解释 Cache 作用。",
+    ),
+    file("需核对.txt", "第2章 □□ 未校对串联电路电流"),
+    file("坏文件.pdf", "BROKEN-PDF"),
+  ]);
+  await click("解析课程资料 →");
+  await see("需核对.txt · 部分成功");
+  await see("坏文件.pdf · 失败");
+  await click("全选");
+  assert.equal(await p.locator("[name=ids]:disabled").count(), 1);
+  assert.equal(await p.locator("[name=ids]:disabled:checked").count(), 0);
+  const before = await latest();
+  const forged = await fetch(base + "/api/action", {
+    method: "POST",
+    body: JSON.stringify({
+      course: before.id,
+      version: before.version,
+      action: "confirm",
+      ids: before.pages.map((p) => p.id),
+    }),
+  });
+  assert.equal(forged.status, 400);
+  assert.match((await forged.json()).error, /校对/);
+  await click("确认范围，生成导读 →");
+  await click("考点地图");
+  for (const [ability, name] of Object.entries({
+    记忆: "FIRST 集的定义",
+    理解: "Cache 作用",
+    计算: "FIRST 与 FOLLOW",
+    应用: "NFA 转 DFA",
+    综合: "预测分析表",
+  })) {
+    await p.selectOption("#ability", ability);
+    await see("共 1 个考点");
+    assert((await p.locator(".topic:visible h3").innerText()).includes(name));
+  }
+  for (const [ability, name] of [
+    ["计算", "FIRST 与 FOLLOW 集"],
+    ["应用", "NFA 转 DFA"],
+  ]) {
+    await p.selectOption("#ability", ability);
+    await p.locator(".topic:visible button").first().click();
+    await click("独立做一道新题 →");
+    await p.locator("#answer").waitFor();
+    const first = (await latest()).lesson;
+    await p.locator("[name=answers]").first().fill("待修正");
+    await click("看不懂题 · 第一步");
+    for (const title of ["已知与所求", "术语速查", "动手第一步", "同类例题"])
+      await click("下一步 · " + title);
+    await click("收起提示，返回原题");
+    await p.reload();
+    await see("展开提示");
+    await answer(
+      first.question.fields.map(() => "待修正"),
+      "3",
+    );
+    await click("补习错步并重做原题");
+    await see("补习错步 · " + first.question.fields[0]);
+    await p.reload();
+    await click("回到原题 →");
+    await p.locator("#answer").waitFor();
+    assert.equal((await latest()).lesson.key, first.key);
+    assert.equal(
+      await p.locator("[name=answers]").first().inputValue(),
+      "待修正",
+    );
+    await answer(local({ text: name }).questions[0].answers, "3");
+    await see("本题答对");
+    const retry = (await latest()).history.at(-1);
+    assert(retry.repeat && retry.reviewed && !retry.independent);
+    await click("继续练习 →");
+    await p.locator("#answer").waitFor();
+    const next = (await latest()).lesson;
+    assert(next.key !== first.key && !next.repeat && !next.helpLevel);
+    await click("考点地图");
+  }
+  console.log(
+    "PASS 导入三态、校对限制、五类能力、方法手册、分步补习、原题重做及独立换题入口",
+  );
+  // Simulate a v4 course with an old, incorrectly selected unreadable page.
+  await click("速成课堂");
+  await p.locator("[name=answers]").first().fill("迁移前草稿");
+  await click("考点地图");
+  await p.locator("#ability").waitFor();
+  await stop();
+  const db = new DatabaseSync(dir + "/study.sqlite");
+  const snapshot = () =>
+    JSON.parse(
+      db.prepare("SELECT content FROM courses WHERE id=?").get(before.id)
+        .content,
+    );
+  const legacy = snapshot();
+  legacy.studySchema = 4;
+  const pendingPage = legacy.pages.find((p) => p.unverified);
+  pendingPage.on = true;
+  pendingPage.unverified = false;
+  legacy.overview = { orientation: "旧资料摘要" };
+  db.prepare("UPDATE courses SET content=? WHERE id=?").run(
+    JSON.stringify(legacy),
+    legacy.id,
+  );
+  db.close();
+  await start();
+  await p.reload();
+  await p.locator("#answer").waitFor();
+  assert.equal(
+    await p.locator("[name=answers]").first().inputValue(),
+    "迁移前草稿",
+  );
+  await click("考点地图");
+  await p.locator("#ability").waitFor();
+  const upgraded = await (
+    await fetch(base + "/api/course?id=" + before.id + "&view=library")
+  ).json();
+  assert.equal(
+    upgraded.pages.find((p) => p.file === pendingPage.file).on,
+    false,
+  );
+  assert.equal(upgraded.overview, null);
+  assert.doesNotMatch(JSON.stringify(upgraded.groups), /未校对/);
+  const corrected = await fetch(base + "/api/action", {
+    method: "POST",
+    body: JSON.stringify({
+      course: before.id,
+      version: upgraded.version,
+      action: "manage",
+      op: "edit",
+      file: pendingPage.file,
+      index: 0,
+      text: "第2章 串联电路电流",
+    }),
+  });
+  assert.equal(corrected.status, 200);
+  const restored = await corrected.json();
+  assert(restored.pages.find((p) => p.file === pendingPage.file).on);
+  assert.equal(
+    restored.files.find((f) => f.id === pendingPage.file).report.status,
+    "成功",
+  );
+  assert.equal(restored.history.length, legacy.history.length);
+  console.log("PASS 模拟旧课升级、隔离未核对页、草稿与历史保留、校对恢复");
   await p.setViewportSize({ width: 390, height: 844 });
   await fits();
   console.log(

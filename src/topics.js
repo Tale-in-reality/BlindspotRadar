@@ -67,7 +67,41 @@ export function sourceRef(p) {
     cell: p.cell,
   };
 }
+export function priorityRules(c) {
+  return c.priority || { version: 1, roles: 3, papers: 1 };
+}
+export function changeRules(c, roles, papers) {
+  if (
+    !Number.isInteger(roles) ||
+    roles < 2 ||
+    roles > 6 ||
+    !Number.isInteger(papers) ||
+    papers < 1 ||
+    papers > 99
+  )
+    throw Error("请检查来源种类数和有效试卷套数");
+  const old = priorityRules(c);
+  if (old.roles !== roles || old.papers !== papers)
+    c.priority = { version: old.version + 1, roles, papers };
+}
+export function overrideRank(c, t, rank) {
+  if (!t || !["", "S", "A", "B", "C"].includes(rank))
+    throw Error("考点或分级不存在");
+  c.ranks ??= {};
+  const from = c.ranks[t.id] || "";
+  if (from === rank) return;
+  c.ranks[t.id] = rank;
+  c.rankHistory ??= {};
+  (c.rankHistory[t.id] ??= []).push({
+    at: Date.now(),
+    from,
+    to: rank,
+    auto: t.auto,
+    version: priorityRules(c).version,
+  });
+}
 export function analyze(c, now = Date.now()) {
+  const rules = priorityRules(c);
   const files = new Map(
     c.files
       .filter((f) => !f.duplicate && !f.failed && !f.hold)
@@ -78,13 +112,7 @@ export function analyze(c, now = Date.now()) {
     mapping = new Map();
   for (const p of c.pages) {
     const f = files.get(p.file);
-    if (
-      !p.on ||
-      !f ||
-      !c.groups.length ||
-      roleOf(f) === "答案" ||
-      (p.unverified && roleOf(f) === "试卷")
-    )
+    if (!p.on || !f || !c.groups.length || roleOf(f) === "答案" || p.unverified)
       continue;
     const { name, id, method } = topicInfo(c, p),
       role = roleOf(f),
@@ -96,6 +124,7 @@ export function analyze(c, now = Date.now()) {
         id,
         refs: [],
         sources: new Set(),
+        evidence: new Set(),
         roles: new Set(),
         papers: new Set(),
         abilities: new Set(),
@@ -104,17 +133,21 @@ export function analyze(c, now = Date.now()) {
         minutes: 12,
       });
     const t = topics.get(id);
+    if (c.lessons?.[p.id]?.openedAt) t.opened = true;
     const marked = /必考|重点|考点|核心|必须掌握/.test(p.text);
     if (role === "试卷") t.papers.add(set);
     t.sources.add(f.id);
+    t.evidence.add(role === "试卷" ? "卷" + set : "文件" + f.id);
     t.roles.add(role);
     t.emphasis ||= marked;
     if (method) t.abilities.add(methods[method][1]);
-    if (/定义|名词|列举|背诵/.test(p.text)) t.abilities.add("记忆");
-    if (/原理|解释|区别|理解|为什么/.test(p.text)) t.abilities.add("理解");
-    if (/计算|求解|求出/.test(p.text)) t.abilities.add("计算");
-    if (/设计|分析|构造|实验/.test(p.text)) t.abilities.add("应用");
-    if (/综合|论述/.test(p.text)) t.abilities.add("综合");
+    else {
+      if (/定义|名词|列举|背诵/.test(p.text)) t.abilities.add("记忆");
+      if (/原理|解释|区别|理解|为什么/.test(p.text)) t.abilities.add("理解");
+      if (/计算|求解|求出/.test(p.text)) t.abilities.add("计算");
+      if (/设计|分析|构造|实验/.test(p.text)) t.abilities.add("应用");
+      if (/综合|论述/.test(p.text)) t.abilities.add("综合");
+    }
     const value =
       (p.unverified ? -200 : 0) +
       (method ? 100 : 0) +
@@ -146,14 +179,17 @@ export function analyze(c, now = Date.now()) {
     const { name, id, page, method, minutes, refs, history: attempts } = t;
     const reasons = [];
     if (t.emphasis) reasons.push("原文强调");
-    if (t.sources.size > 1) reasons.push(t.sources.size + " 份资料");
+    if (t.evidence.size > 1) reasons.push(t.evidence.size + " 份去重资料");
+    if (t.roles.size >= rules.roles) reasons.push(t.roles.size + " 类来源");
     if (t.roles.has("作业")) reasons.push("有作业");
     if (t.roles.has("实验")) reasons.push("有实验");
     if (t.papers.size) reasons.push("见于 " + t.papers.size + " 套卷");
     const auto =
-      t.emphasis || t.roles.size >= 3
+      t.emphasis || t.roles.size >= rules.roles
         ? "S"
-        : t.papers.size || t.sources.size > 1 || t.roles.has("作业")
+        : t.papers.size >= rules.papers ||
+            (t.evidence.size > 1 && t.roles.size > (t.papers.size ? 1 : 0)) ||
+            t.roles.has("作业")
           ? "A"
           : /拓展|选读/.test(name)
             ? "C"
@@ -175,7 +211,9 @@ export function analyze(c, now = Date.now()) {
       previous.confidence !== 1 &&
       last.at - previous.at >= 86400000;
     const state = !last
-      ? "未验证"
+      ? t.opened
+        ? "已接触"
+        : "未验证"
       : last.errors.length
         ? "需补习"
         : !last.independent || last.confidence === 1
@@ -215,6 +253,7 @@ export function analyze(c, now = Date.now()) {
       method,
       rank,
       auto,
+      adjustments: c.rankHistory?.[id]?.slice(-10) || [],
       score,
       minutes,
       reason: reasons.join(" · ") || "按资料顺序",

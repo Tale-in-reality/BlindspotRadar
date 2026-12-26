@@ -1,5 +1,6 @@
 import { roleOf } from "./topics.js";
 import { hash } from "./questions.js";
+import { pendingReview } from "./scope.js";
 
 const headings = {
   名称: "名称",
@@ -83,7 +84,7 @@ export function extractLab(f) {
         file: f.id,
         part: index,
         loc: row.loc,
-        unverified: !!row.ocr && !row.checked,
+        unverified: pendingReview(row),
       });
       // Output and personal conclusions remain visible only in the lab notebook.
       if (!["结果", "输出", "输入输出"].includes(field)) teaching.push(line);
