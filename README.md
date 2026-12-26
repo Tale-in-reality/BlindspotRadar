@@ -4,6 +4,10 @@
 
 **当前版本：阶段 1.5。** 已实现资料中心、范围筛选、讲解、练习和订正。根据剩余时间自动排课、跨资料考点统计和自适应复习仍在规划中，详见[项目规划](盲点雷达-零基础期末突击复习系统-项目规划与开发Goals.md)。
 
+## 参与开发
+
+从 [Goal 协作任务单](docs/goals/README.md) 选择任务。当前优先开发 [A2 学习通作业](docs/goals/A2-A3.md#a2) 和 [A3 雨课堂习题与课件](docs/goals/A2-A3.md#a3)。先在 Issue 中说明认领范围，再提交含测试结果的 PR。后续阶段见[完整任务与验收清单](docs/goals/roadmap.md)。
+
 ## 快速启动
 
 推荐 Windows 10/11、Node.js 24、Python 3.11 和 Microsoft Edge。使用 PowerShell 在项目目录执行：
