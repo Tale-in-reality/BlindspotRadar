@@ -35,7 +35,11 @@ function nextTask() {
   if (c.exam?.exam <= Date.now()) return null;
   return c.plan?.tasks.find((x) => !x.rest && x.ready <= Date.now());
 }
+function bridgeNote(t) {
+  return t.bridge ? `<p>补课 ${t.bridge.minutes} 分钟 · ${h(t.bridge.text)}</p>${ref(c.pages[t.bridge.page])}` : "";
+}
 function starter(t, name = "开始学习") {
+  if (t.missing) return "<em>请先补齐必要前置</em>";
   return btn(name, "startTask", t.page);
 }
 function rankBadge(t) {
@@ -111,7 +115,8 @@ function mapView() {
       <p>${h(t.reason)} · ${t.abilities.join(" / ")} · ${t.minutes} 分钟</p>
       <div class="tags">${t.roles.map((x) => "<span>" + h(x) + "</span>").join("")}<span>${t.totalPapers ? "试卷 " + t.papers + " 套 / 共 " + t.totalPapers + " 套" : "暂无试卷证据"}</span><span>${t.state}</span></div>
       ${t.needed.length ? '<p class="muted">必要前置 · ' + t.needed.map((k) => h(ts[numbers.get(k) - 1].name)).join("、") + "</p>" : ""}
-      ${t.missing ? '<p class="warn">一个前置已离开当前范围，请重新设置。</p>' : ""}
+      ${t.missing ? '<p class="warn">' + h(t.blockReason || "一个前置已离开当前范围，请重新设置。") + '</p>' : ""}
+      ${bridgeNote(t)}
       <details><summary>核对 ${t.refs.length} 处来源与分级</summary>
         ${t.adjustments.map((x) => `<p><em>${when(x.at)} · 第 ${x.version} 版自动 ${h(x.auto)} · 人工调整 ${h(x.from || "自动")} → ${h(x.to || "自动")}</em></p>`).join("")}
         <div class="row"><label>调整优先级 <select data-rank="${t.id}"><option value="">自动 · ${t.auto}</option>${[..."SABC"].map((a) => `<option ${a === t.rank && t.reason.startsWith("手动") ? "selected" : ""}>${a}</option>`).join("")}</select></label></div>
@@ -168,7 +173,7 @@ function taskRow(t) {
     return `<li class="break"><time>${fmtTime(t.start)}</time>休息与机动 · ${t.minutes} 分钟</li>`;
   return `<li class="task"><time>${fmtTime(t.start)}<br><em>${fmtTime(t.end)}</em></time>
     <div><h3>${rankBadge(t)}${h(t.title)}</h3>
-    <p>${h(t.reason)}</p><em>${t.minutes} 分钟 · ${t.finish}</em></div>
+    <p>${h(t.reason)}</p>${bridgeNote(t)}<em>${t.minutes} 分钟 · ${t.finish}</em></div>
     <div>${t.review ? (t.ready > Date.now() ? "<em>" + when(t.ready) + " 后复测</em>" : btn("换题复测", "train", t.page)) : starter(t)}
     ${t.canPractice ? "" : btn("已复述", "finish", t.topic, "link")}</div></li>`;
 }

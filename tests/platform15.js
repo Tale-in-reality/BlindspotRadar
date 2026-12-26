@@ -52,6 +52,25 @@ try {
     );
   }
   console.log("PASS 双题、多图、手动选半题、课件与隐藏答案隔离");
+  await p.setContent(`<div class="TiMu"><section class="mark_item">
+    <div class="questionLi">1. 第一问<br>我的答案：<br>15分<canvas></canvas></div>
+    <div class="questionLi">2. 第二问<canvas></canvas><canvas></canvas></div>
+  </section></div>`);
+  const hw = await p.evaluate(() => visibleMaterial("学习通"));
+  assert.deepEqual(hw.layout.groups.map(g=>g.pictures.length), [1,2]);
+  assert.doesNotMatch(hw.text, /15分/);
+  await p.setContent(`<aside class="left-panel-wrap"><div class="question-item">导航栏</div>
+    <section class="slides-list">
+    <div class="slide-item"><canvas></canvas><div class="slide-stats"><div class="text"><span>P12</span>放映</div></div></div>
+    <div class="slide-item"><canvas></canvas><div class="slide-stats"><div class="text"><span>P12</span></div></div>
+    <div class="slide-exercise">提交答案: B 得分: 10/10 用时3秒</div></div>
+    </section></aside>`);
+  const deck = await p.evaluate(() => visibleMaterial("雨课堂"));
+  assert.deepEqual(deck.layout.groups.map(g=>g.pictures), [[0],[1]]);
+  assert.equal(deck.text.match(/P12/g).length,2);
+  assert.match(deck.text,/我的答案：B/);
+  assert.doesNotMatch(deck.text,/导航栏|放映|用时|得分|正确答案/);
+  console.log("PASS 嵌套作业、课件侧栏、重复放映与个人作答分离");
   let packets = [];
   for (let [platform, name] of [
     ["学习通", "mark_item"],

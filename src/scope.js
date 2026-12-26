@@ -252,5 +252,34 @@ export function chapters(files, input) {
       }
     }
   }
+  suggestChapters(list, files);
   return list;
+}
+
+// A method is evidence, never permission to put an unknown page on the exam.
+export function suggestChapters(pages, files) {
+  const sources = new Map(files.map(f => [f.id, f]));
+  const votes = new Map();
+  for (const p of pages) {
+    delete p.chapterHint;
+    const f = sources.get(p.file);
+    if (!p.ch || p.unverified || !f || f.hold || f.overlap || f.duplicate ||
+        f.failed || p.reason?.includes("冲突") || !(
+          f.main || f.chapter || ["课件","教材"].includes(f.role) ||
+          /课件|教材|讲义|第[一二三四五六七八九十0-9]+章/.test(f.name)
+        )) continue;
+    const method = detect(p.text);
+    if (!method) continue;
+    if (!votes.has(method)) votes.set(method, new Map());
+    const chapters = votes.get(method);
+    if (!chapters.has(p.ch)) chapters.set(p.ch, new Set());
+    chapters.get(p.ch).add(p.file);
+  }
+  for (const p of pages) {
+    if (p.ch || p.unverified) continue;
+    const counts = [...(votes.get(detect(p.text)) || [])]
+      .map(([ch, ids]) => ({ch, count: ids.size - Number(ids.has(p.file))}))
+      .filter(x => x.count > 0).sort((a,b)=>b.count-a.count);
+    if (counts.length) p.chapterHint = counts.slice(0,3);
+  }
 }

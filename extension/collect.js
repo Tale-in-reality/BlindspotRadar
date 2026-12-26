@@ -2,7 +2,7 @@ async function visibleMaterial(platform) {
   const sel =
     platform === "学习通"
       ? ".mark_item,.questionLi,.question-item,.TiMu,.mark_question"
-      : ".exercise-item,.problem-item,.question-item,.paper-question";
+      : ".exercise-item,.problem-item,.question-item,.paper-question,.slides-list .slide-item";
   // Match explicit labels, not free-standing numbers or words such as “学号字段”.
   const identityKey = "(?:姓名|学号|账号|帐号|用户名|用户ID|登录名|工号|手机号|手机|电话|邮箱|email|student[ _-]?id|user[ _-]?id|username|login)";
   const secretKey = "(?:cookie|session(?:id)?|token|ticket|signature|authorization|password|passwd)";
@@ -65,7 +65,7 @@ async function visibleMaterial(platform) {
     }
   }
   const SKIP_SEL =
-    "nav,aside,footer,header,[role=navigation],[role=banner],[role=contentinfo],[hidden],[aria-hidden=true],script,style,noscript,template,.user-info,.userInfo,.student-info,.studentInfo,.personal-info,.personalInfo,.profile,.identity,.account-info,.accountInfo";
+    "nav,aside:not(.left-panel-wrap),footer,header,[role=navigation],[role=banner],[role=contentinfo],[hidden],[aria-hidden=true],script,style,noscript,template,.user-info,.userInfo,.student-info,.studentInfo,.personal-info,.personalInfo,.profile,.identity,.account-info,.accountInfo";
   const BLOCK_TAGS = new Set([
     "ADDRESS",
     "ARTICLE",
@@ -108,6 +108,8 @@ async function visibleMaterial(platform) {
     if (!el || el.nodeType !== 1) return false;
     try {
       if (el.closest(SKIP_SEL)) return true;
+      if (el.closest("aside.left-panel-wrap") &&
+          !(platform === "雨课堂" && el.closest(".slides-list .slide-item"))) return true;
     } catch {}
     if (checkStyle) {
       for (let a = el; a && a.nodeType === 1; a = a.parentElement) {
@@ -208,7 +210,7 @@ async function visibleMaterial(platform) {
   // Selection and automatic collection use the same body filter.
   const allRoots = [...document.querySelectorAll(sel)]
     .filter(visible)
-    .filter((x) => !x.parentElement.closest(sel));
+    .filter((x) => ![...x.querySelectorAll(sel)].some(visible));
   const selObj = window.getSelection();
   const selection =
     selObj && selObj.rangeCount ? selObj.toString().trim() : "";
@@ -288,11 +290,23 @@ async function visibleMaterial(platform) {
     const pieces = roots
       .map((r) => {
         const out = [];
-        extractNode(r, out, true);
+        if (platform === "雨课堂" && r.matches(".slides-list .slide-item")) {
+          const page = r.querySelector(".slide-stats .text")?.firstElementChild?.textContent.match(/P[0-9]+/i)?.[0];
+          const feedback = r.querySelector(".slide-exercise");
+          const exercise = feedback && visible(feedback);
+          out.push((exercise ? "课堂习题 " : "课件页 ") + (page || "页号待核") + "（见配图）");
+          if (exercise) {
+            const mine = feedback.innerText.match(/提交答案\s*[:：]\s*([^\n]*?)(?=得分|用时|$)/m);
+            if (mine) out.push("\n我的答案：" + mine[1].trim());
+          }
+        } else {
+          extractNode(r, out, true);
+        }
         const cleaned = sanitizeBody(out.join(""));
         privacyRemoved += cleaned.removed;
         bodyMixed = bodyMixed || cleaned.mixed;
-        return cleaned.text;
+        return cleaned.text.replace(/\n{2,}/g, "\n")
+          .replace(/(我的答案[:：])\s*\d+(?:\.\d+)?\s*分(?=\n|$)/g,"$1");
       })
       .filter(Boolean);
     text = pieces.join("\n\n");
@@ -320,7 +334,7 @@ async function visibleMaterial(platform) {
       owner?.missing.push(missingItems.length);
       missingItems.push(message);
     };
-    if (el.tagName === "IMG" && !el.complete) {
+    if (el.tagName === "IMG" && (!el.complete || !el.naturalWidth)) {
       missing("图片未加载完成，可能为懒加载");
       continue;
     }
@@ -337,7 +351,8 @@ async function visibleMaterial(platform) {
       c.width = Math.max(1, Math.round(w * s));
       c.height = Math.max(1, Math.round(h * s));
       c.getContext("2d").drawImage(el, 0, 0, c.width, c.height);
-      const pic = c.toDataURL("image/png");
+      const pic = el.matches(".slides-list .slide-item img.img")
+        ? c.toDataURL("image/jpeg", 0.92) : c.toDataURL("image/png");
       if (pic.length > 8e6 || totalChars + pic.length > 18e6) {
         missing("图片超过采集体积上限，已跳过");
         continue;

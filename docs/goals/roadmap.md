@@ -104,6 +104,8 @@ node tests/extension15.js
 
 ## A6｜减少章号待定和错配（P1）
 
+当前：同考法按独立来源去重，在范围确认处提供候选。318 段待定中 64 段有候选，未自动改写；先完成下述人工标注，再决定自动归类阈值。
+
 **文件**：`src/scope.js`、`src/intake.js`、`src/server.js`、`public/library.js`、`tests/media15.test.js`；新增 `tests/chapters.test.js`。
 
 **步骤**
@@ -210,6 +212,8 @@ node tests/extension15.js
 **验收**：共享前置只学一次，必要前置在目标之前；环可定位、可修正，算法不死循环，输入顺序变化不影响稳定结果。
 
 ### Goal 2.8｜最小前置补课和跳过说明
+
+当前：LL(1) 缺 FIRST/FOLLOW 计算资料时延期，明确排除且有可信课件时附 5 分钟理解补课，不单独计考点。继续补多级依赖、短测失败回流与跳过证据，不能将此样例视作通用方案。
 
 **文件**：`src/dependencies.js`、`src/learn.js`、`public/analysis.js`；新增 `src/prerequisites.js`、`tests/prerequisites.test.js`。
 

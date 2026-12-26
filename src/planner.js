@@ -68,7 +68,7 @@ function availability(conf, now, occupied, done, shared) {
 function unit(t, goal, now) {
   const review = t.due !== null && t.due !== undefined;
   const prep = !review && t.hint ? 5 : 0;
-  const minutes = review ? Math.min(15, t.minutes) : t.minutes;
+  const minutes = review ? Math.min(15, t.minutes) : t.minutes + (t.bridge?.minutes || 0);
   const mastery =
     t.state === "已复测"
       ? 0.15
@@ -82,6 +82,8 @@ function unit(t, goal, now) {
   const gain = (weight * mastery * reachable + (prep ? 0.12 : 0)) / minutes;
   return {
     topic: t.id,
+    bridge: review ? undefined : t.bridge,
+    blockReason: t.blockReason,
     source: t.source,
     page: t.page,
     title: t.name,
@@ -123,7 +125,7 @@ export function schedule(
       deferred.push({
         ...u,
         why: u.blocked
-          ? "前置关系缺失或形成循环，请到考点地图调整"
+          ? u.blockReason || "前置关系缺失或形成循环，请到考点地图调整"
           : "必要前置未能排入",
       });
       continue;

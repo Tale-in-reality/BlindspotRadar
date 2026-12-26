@@ -8,7 +8,7 @@
 
 每次修改前先查阅[开发进度](PROGRESS.md)，从上次断点继续。修改后同步更新进度和验证结果，详见[项目工作约定](AGENTS.md)。
 
-从 [Goal 协作任务单](docs/goals/README.md) 选择任务。当前优先补齐 2.8 最小前置补课；A2、A3 已有离线实现，待[登录验收](docs/goals/A2-A3.md#l1-l3)。先在 Issue 中说明认领范围，再提交含测试结果的 PR。后续阶段见[完整任务与验收清单](docs/goals/roadmap.md)。
+从 [Goal 协作任务单](docs/goals/README.md) 选择任务。当前优先补齐 2.8 最小前置补课；A2、A3 已有离线实现，已通过[Chrome 保存网页导入](docs/goals/A2-A3.md#saved-page)，待[在线扩展验收](docs/goals/A2-A3.md#l1-l3)。先在 Issue 中说明认领范围，再提交含测试结果的 PR。后续阶段见[完整任务与验收清单](docs/goals/roadmap.md)。
 
 ## 快速启动
 

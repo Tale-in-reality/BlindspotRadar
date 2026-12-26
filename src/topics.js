@@ -296,9 +296,17 @@ export function analyze(c, now = Date.now()) {
       canPractice,
     });
   }
+  const excluded = new Map();
+  for (const p of c.pages) {
+    const f = files.get(p.file);
+    if (!p.on && !p.unverified && p.reason === "明确排除" &&
+        f && !f.overlap && ["课件", "教材"].includes(roleOf(f)) &&
+        detect(p.text) === "first") excluded.set("first", p.id);
+  }
   return linkTopics(
     result.sort((a, b) => b.score - a.score || a.page - b.page),
     c.dependencies,
+    excluded,
   );
 }
 export function setHold(c, f, hold) {
