@@ -45,6 +45,12 @@ function title(p) {
   const head = text
     .split(/[\n。！？?；：:，,]|是指|指的是|是(?:一|指)|称为/)[0]
     .trim();
+  // Only unambiguous standalone headings, scoped to the same chapter.
+  const normalized = head.normalize("NFKC").replace(/\s+/g, "").toUpperCase();
+  if (/^(?:DFA|确定(?:性)?有限自动机(?:\(DFA\))?|DFA\(确定(?:性)?有限自动机\))$/.test(normalized))
+    return "确定有限自动机（DFA）";
+  if (/^(?:NFA|非确定(?:性)?有限自动机(?:\(NFA\))?|NFA\(非确定(?:性)?有限自动机\))$/.test(normalized))
+    return "非确定有限自动机（NFA）";
   return (head || text || p.text).slice(0, 32);
 }
 export function topicInfo(c, p) {

@@ -18,6 +18,16 @@ import {
   submit,
 } from "../src/training.js";
 
+test("同章 DFA 与全称合并，NFA、确定化任务和其他章分别保留", () => {
+  const c = course("第2章 DFA\n第2章 确定有限自动机\n第2章 NFA\n第2章 非确定有限自动机\n第2章 NFA 转 DFA\n第3章 DFA");
+  c.scope = "";
+  rebuild(c, true);
+  c.groups = [{}];
+  const topics = analyze(c);
+  assert.equal(topics.length, 4);
+  assert.deepEqual(topics.map(t => t.refs.length).sort(), [1,1,2,2]);
+  assert.equal(topics.filter(t=>t.method==="nfa").length,1);
+});
 function course(text) {
   const c = {
     files: [{ id: "1", name: "课件.pdf", results: [{ loc: "页8", text }] }],
