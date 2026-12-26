@@ -1,3 +1,5 @@
+import { checkLayout, indexPacket, questionRecord, studyText } from "./assignment.js";
+import { availableLesson, matches, questionKey, reservedKeys } from "./questions.js";
 import fs from "node:fs";
 import os from "node:os";
 import { join, resolve, extname } from "node:path";
@@ -7,6 +9,10 @@ import { promisify } from "node:util";
 import { parse } from "./parse.js";
 import { chapters } from "./scope.js";
 import { guide } from "./learn.js";
+import { roleOf } from "./topics.js";
+import { indexPapers, isolation } from "./papers.js";
+import { studyCopy } from "./homework.js";
+import { extractLab } from "./labs.js";
 const exec = promisify(execFile);
 const ext = (name) => extname(name).slice(1).toLowerCase();
 const digest = (b) => createHash("sha256").update(b).digest("hex");
@@ -359,11 +365,30 @@ export function parseBspot(b) {
   const images = rawImages.map((u, i) => decodeImageData(u, i));
   validateImages(images);
   const imageUrls = images.map((img) => img.url);
+  if (legacy && raw.layout !== undefined) throw Error("题图关联需要 v2 采集包");
+  const layout =
+    raw.layout === undefined
+      ? null
+      : checkLayout(
+          raw.layout,
+          blocks.length,
+          images.length,
+          missingItems.length,
+        );
   const contentKey = digest(
-    Buffer.from(JSON.stringify([platform, title, text, imageUrls])),
+    Buffer.from(
+      JSON.stringify([
+        platform,
+        title,
+        text,
+        imageUrls,
+        ...(layout ? [layout, missingItems, url] : []),
+      ]),
+    ),
   );
   const packet = isV2
     ? {
+        ...(layout ? { layout } : {}),
         format: "blindspotradar.bspot",
         version: 2,
         platform,
@@ -458,7 +483,7 @@ export async function ingest(dir, c, items) {
   const knownContent = new Map(
     c.files
       .filter((f) => !f.failed && !f.duplicate && f.contentKey)
-      .map((f) => [f.contentKey, f.name]),
+      .map((f) => [f.contentKey, f.id]),
   );
   function ensureFile(tx, dest, data) {
     if (exists(dest)) return;
@@ -569,6 +594,7 @@ export async function ingest(dir, c, items) {
         c.files.push({
           ...meta,
           duplicate: true,
+          duplicateOf: knownContent.get(parsed.contentKey) || canonicalId,
           warnings: ["重复采集包，已忽略"],
         });
         return;
@@ -589,10 +615,30 @@ export async function ingest(dir, c, items) {
       }
       ensureFile(tx, resolve(dir, "files", canonicalId), parsed.canonicalBytes);
       meta.contentKey = parsed.contentKey;
+      for (const image of stagedImages) image.packetId = canonicalId;
       meta.results = parsed.blocks.map((text, i) => ({
+        ...(parsed.packet.layout
+          ? {
+              question: {
+                ...questionRecord(text, i + 1),
+                id: parsed.contentKey + "-" + (i + 1),
+                platform:parsed.packet.platform,
+                title:parsed.packet.title,
+                url:parsed.packet.url,
+                partial: parsed.packet.layout.partial,
+                images: parsed.packet.layout.groups[i].pictures.map(
+                  (j) => stagedImages[j].id,
+                ),
+                missing: parsed.packet.layout.groups[i].missing.map(
+                  (j) => parsed.packet.missingItems[j],
+                ),
+              },
+            }
+          : {}),
         text,
         loc: "可见内容 " + (i + 1),
       }));
+      indexPacket(meta);
       if (parsed.packet.missing)
         meta.warnings.push(
           "采集时缺失 " +
@@ -719,6 +765,7 @@ export async function ingest(dir, c, items) {
           meta.tables = info.tables.length;
           meta.images = info.media.length;
           if (kind === "pptx" && info.slideCount) {
+            if (meta.slideOrder) info.slideCount = meta.slideOrder.length;
             const mapped = new Map(
               meta.results.map((x) => [Number(x.loc.split(" ").pop()), x]),
             );
@@ -763,21 +810,46 @@ const tokens = (f) =>
     f.results
       .flatMap(
         (r) =>
-          r.text.toLowerCase().match(/[a-z]{3,}|[\u4e00-\u9fa5]{2,6}/g) || [],
+          studyText(r).toLowerCase().match(/[a-z]{3,}|[\u4e00-\u9fa5]{2,6}/g) || [],
       )
       .slice(0, 5000),
   );
 export function rebuild(c, reset = false) {
+  for (const f of c.files) indexPacket(f);
+  indexPapers(c.files);
+  const blocked = isolation(c.files);
+  const heldPapers = new Set(c.files.filter(f=>f.hold && f.paperId).map(f=>f.paperId));
+  for (const f of c.files) {
+    delete f.overlap;
+    if (f.hold || f.failed || f.duplicate) continue;
+    if (heldPapers.has(f.paperId) || f.results.some(r=>blocked(r.text) || r.revisions?.some(old=>blocked(old.text)))) f.overlap = true;
+  }
+  const reserved = reservedKeys(c.files);
+  const poolChanged = reserved.join() !== (c.reserved || []).join();
+  c.reserved = reserved;
+  const previous = new Map();
+  for (const p of c.pages || []) {
+    const k = JSON.stringify([p.file, p.loc, p.ch, p.offset || 0]);
+    if (!p.on) previous.set(k, false);
+  }
   const old = new Map(
     c.pages?.map((p) => [
       [p.file, p.loc, p.text].join(":"),
-      { l: c.lessons[p.id], on: p.on },
+      { l: c.lessons[p.id], on: p.on, reason: p.reason },
     ]),
   );
   const prior = c.pages?.[c.active],
-    sources = c.files.filter((f) => !f.failed && !f.duplicate && !f.hold);
-  const refs = sources.filter((f) => f.main);
-  let sets = sources.map((f) => tokens(f));
+    sources = c.files.filter(
+      (f) => !f.failed && !f.duplicate && !f.hold && roleOf(f) !== "答案",
+    );
+  for (const f of c.files.filter((x) => x.hold || x.overlap || roleOf(x)==="答案")) {
+    delete f.related;
+    delete f.match;
+    delete f.similar;
+  }
+  const teaching = sources.map(f=>roleOf(f)==="实验" ? {...f,results:extractLab(f).copy}:studyCopy(f));
+  const refs = sources.filter((f) => f.main && !f.overlap);
+  let sets = teaching.map((f) => f.overlap ? new Set() : tokens(f));
   sources.forEach((f, i) => {
     f.related = [];
     delete f.similar;
@@ -800,15 +872,41 @@ export function rebuild(c, reset = false) {
     f.match = f.related.find((r) => refs.some((m) => m.id === r.id));
     f.related = f.related.slice(0, 3);
   });
-  c.pages = chapters(sources, c.scope);
+  const readable=teaching.filter(f=>!heldPapers.has(f.paperId)).map(f=>!f.overlap ? f : {
+    ...f,results:f.results.map(r=>blocked(r.text) || blocked(studyText(r)) ? {loc:r.loc,text:""} : r),
+  });
+  c.pages = chapters(readable, c.scope);
+  if (reserved.length) {
+    c.pages = c.pages.filter((p) => !matches(p.text).some(({key}) => reserved.includes(key)));
+    c.pages.forEach((p, i) => p.id = i);
+  }
   c.lessons = {};
   c.active = null;
   for (let p of c.pages) {
     let prev = old.get([p.file, p.loc, p.text].join(":"));
-    if (prev && !reset) p.on = prev.on;
-    if (prev?.l) c.lessons[p.id] = prev.l;
+    if (prev && !reset && prev.reason === p.reason) p.on = prev.on;
+    else if (
+      !reset &&
+      previous.has(JSON.stringify([p.file, p.loc, p.ch, p.offset || 0]))
+    ) {
+      p.on = false;
+      p.reason = "之前未纳入，请复核";
+    }
+    if (prev?.l && !blocked(JSON.stringify(prev.l)) && !p.unverified && !(prev.l.questions.length === 0 && p.on)) {
+      const l = prev.l;
+      if (!poolChanged) c.lessons[p.id] = l;
+      else {
+        const replacement = availableLesson(c,p);
+        const q = l.questions[l.index % l.questions.length];
+        const index = q && replacement?.questions.findIndex((x) => questionKey(x) === questionKey(q));
+        if (index >= 0) {
+          // Retain an unrelated in-flight answer even if the pool was reordered.
+          c.lessons[p.id] = { ...l, ...replacement, index, explanation: undefined };
+        }
+      }
+    }
     if (
-      prev?.l &&
+      c.lessons[p.id] &&
       prior &&
       prior.loc === p.loc &&
       prior.file === p.file &&
@@ -821,6 +919,61 @@ export function rebuild(c, reset = false) {
   c.groups =
     !reset && c.groups?.length ? guide(c.pages.filter((p) => p.on)) : [];
 }
+export async function splitPdf(dir, f, params, preview) {
+  if (f.kind !== "pdf" || f.failed || f.hold || f.layout)
+    throw Error("请先选择未拆分、未隔离的 PDF");
+  const { rows, cols, first, last, order, keep } = params;
+  if (
+    ![rows, cols, first, last].every(Number.isInteger) ||
+    Math.min(rows, cols, first) < 1 ||
+    Math.max(rows, cols) > 8 ||
+    first > last ||
+    last > f.count ||
+    !["row", "column"].includes(order) ||
+    (last - first + 1) * rows * cols > 240
+  )
+    throw Error("请检查页码和行列，单次最多 240 格");
+  const config = { rows, cols, first, last, order };
+  if (!preview) {
+    const keys = new Set();
+    for (let page = first; page <= last; page++) {
+      for (let cell = 1; cell <= rows * cols; cell++)
+        keys.add(page + "-" + cell);
+    }
+    if (
+      !Array.isArray(keep) ||
+      !keep.length ||
+      keep.length > keys.size ||
+      keep.some((k) => !keys.delete(k))
+    )
+      throw Error("请勾选要保留的格子，格号不能重复或越界");
+    config.keep = keep;
+  }
+  const result = await serial(() =>
+    media(
+      resolve(dir, "files", f.id),
+      "pdf",
+      "layout",
+      cache(dir, f.id),
+      JSON.stringify(config),
+    ),
+  );
+  if (result.error) throw Error(result.error);
+  const results = result.results;
+  if (preview) return results;
+  if (
+    results.length !== keep.length ||
+    results.reduce((n, x) => n + x.text.length, 0) > 3000000
+  )
+    throw Error("结果不完整或正文超限，请缩小范围重试");
+  f.originalResults = f.results;
+  f.layout = config;
+  f.results = [
+    ...f.originalResults.filter((x) => x.page < first),
+    ...results,
+    ...f.originalResults.filter((x) => x.page > last),
+  ];
+}
 export async function getMedia(dir, f, i, op) {
   const folder = cache(dir, f.id),
     raw = resolve(dir, "files", f.id),
@@ -830,7 +983,11 @@ export async function getMedia(dir, f, i, op) {
   const meta = exists(index) ? read(index) : {};
   if (op === "meta")
     return {
-      tables: meta.tables || [],
+      tables: f.slideOrder
+        ? (meta.tables || [])
+            .map((t) => ({ ...t, page: f.slideOrder.indexOf(t.page) + 1 }))
+            .filter((t) => t.page)
+        : meta.tables || [],
       images: meta.media || [],
       boxes: meta.results?.[i - 1]?.boxes || [],
     };

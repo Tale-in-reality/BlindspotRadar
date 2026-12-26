@@ -1,3 +1,4 @@
+import { detect, lessonFor, unsupported } from "./methods.js";
 export const lines = (t) =>
   t
     .split(/[\n。！？；]+/)
@@ -167,11 +168,24 @@ function stack() {
     source: "本地教学模板 · 逐步模拟",
   };
 }
+const seg = new Intl.Segmenter("zh", { granularity: "word" });
+export function template(method) {
+  const lesson =
+    method === "cache"
+      ? cache()
+      : method === "stack"
+        ? stack()
+        : lessonFor(method);
+  return { ...lesson, method };
+}
 export function local(p) {
-  if (/cache|高速缓[冲存]/i.test(p.text) && /直接映[射像]/.test(p.text))
-    return cache();
-  if (/后进先出|先进后出|入栈|出栈/.test(p.text) && p.text.includes("栈"))
-    return stack();
+  const method = detect(p.text);
+  if (method) return template(method);
+  if (
+    unsupported(p.text.normalize("NFKC")) ||
+    /cache|高速缓[冲存]/i.test(p.text)
+  )
+    return null;
   let sentences = lines(p.text).filter((x) => x.length >= 6 && x.length <= 400);
   let pairs = [],
     qs = [];
@@ -194,7 +208,6 @@ export function local(p) {
       });
     }
   }
-  let seg = new Intl.Segmenter("zh", { granularity: "word" });
   for (let s of sentences) {
     let tokens = [
       ...new Set(
@@ -210,7 +223,14 @@ export function local(p) {
           .map((x) => x.segment),
       ),
     ].sort((a, b) => b.length - a.length);
-    for (let word of tokens.slice(0, 3))
+    for (let word of tokens
+      .filter(
+        (t) =>
+          !/^(重点|遇到|检查|本次|构造|产生|测试|章节|复习|说明|掌握|注意|计算|要求|以及)$/.test(
+            t,
+          ),
+      )
+      .slice(0, 3))
       qs.push({
         prompt: "按资料原词补全：" + s.replaceAll(word, "____"),
         fields: ["空缺原词"],
@@ -243,14 +263,23 @@ export function local(p) {
     ].slice(0, 5),
     example: pool[0],
     questions: pool.slice(1, 12),
+    method: "recall",
     source: "本地原文提取 · 仅验证术语回忆，不代表掌握应用",
   };
 }
-function norm(x) {
-  let s = String(x).normalize("NFKC").trim().replace(/\s+/g, "").toLowerCase();
+function norm(x, kind) {
+  let s = String(x).normalize("NFKC").trim().replace(/\s+/g, "");
+  if (kind === "set") {
+    const terms = s.replace(/^\{(.*)\}$/, "$1").split(/[,、]/);
+    return [...new Set(terms)].sort().join(",");
+  }
+  if (kind === "grammar") return s;
+
   return /^-?\d{1,12}(?:\.\d{1,10})?$/.test(s) ? String(Number(s)) : s;
 }
 export function grade(q, answers) {
+  if (q.fields?.includes("答案（数字不写单位，术语按原文）") || q.unverified)
+    throw Error("这道题未经核验，请切换到本地练习");
   if (
     !Array.isArray(answers) ||
     answers.length !== q.answers.length ||
@@ -258,7 +287,7 @@ export function grade(q, answers) {
   )
     throw Error("请填写所有答案");
   return q.answers.flatMap((v, i) =>
-    norm(v) === norm(answers[i])
+    norm(v, q.kind) === norm(answers[i], q.kind)
       ? []
       : [{ name: q.fields[i], answer: v, given: answers[i], help: q.steps[i] }],
   );

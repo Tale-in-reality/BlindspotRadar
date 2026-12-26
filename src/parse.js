@@ -2,9 +2,45 @@ import JSZip from "jszip";
 import { XMLParser } from "fast-xml-parser";
 import CFB from "cfb";
 import WordExtractor from "word-extractor";
-import { extname } from "node:path";
+import { extname, posix } from "node:path";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
+
+async function orderedSlides(zip, entries) {
+  const xml = new XMLParser({
+    ignoreAttributes: false,
+    attributeNamePrefix: "",
+    processEntities: false,
+  });
+  const manifest = zip.file("ppt/presentation.xml"),
+    rels = zip.file("ppt/_rels/presentation.xml.rels");
+  if (!manifest || !rels) throw Error("缺少幻灯片目录，请检查原件");
+  const read = async (f) => xml.parse(await f.async("string"));
+  const ids = (await read(manifest))["p:presentation"]?.["p:sldIdLst"]?.[
+    "p:sldId"
+  ];
+  const links = (await read(rels)).Relationships?.Relationship;
+  const parts = new Map(
+    [links]
+      .flat()
+      .filter((x) => x?.Type?.endsWith("/slide"))
+      .map((x) => [
+        x.Id,
+        posix.normalize(
+          x.Target.startsWith("/") ? x.Target.slice(1) : "ppt/" + x.Target,
+        ),
+      ]),
+  );
+  const indexes = new Map(entries.map((f, i) => [f.name, i + 1]));
+  const order = [ids].flat().map((x) => indexes.get(parts.get(x?.["r:id"])));
+  if (
+    !order.length ||
+    order.some((i) => !i) ||
+    new Set(order).size !== order.length
+  )
+    throw Error("幻灯片目录顺序异常，请核对原件");
+  return order;
+}
 
 const decoder = new XMLParser({
   preserveOrder: true,
@@ -90,6 +126,7 @@ export async function parse(name, b) {
     if (!text) warnings.push(loc + " 无可读文字（可能为扫描页或图片）");
     else results.push({ loc, text });
   }
+  let slideOrder;
   if (ext === ".pdf") {
     let pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
     let root = pathToFileURL(resolve("node_modules/pdfjs-dist")).href;
@@ -136,6 +173,10 @@ export async function parse(name, b) {
       entries.reduce((n, f) => n + f._data.uncompressedSize, 0) > 60e6
     )
       throw Error("文档结构异常或解压内容过大");
+    if (ext === ".pptx") {
+      slideOrder = await orderedSlides(zip, entries);
+      entries = slideOrder.map((i) => entries[i - 1]);
+    }
     for (let [i, f] of entries.entries()) {
       const loc = ext === ".docx" ? "正文" : "幻灯片 " + (i + 1);
       try {
@@ -171,5 +212,5 @@ export async function parse(name, b) {
     throw Error(warnings.slice(0, 3).join("；") || "未提取到正文");
   if (results.reduce((n, x) => n + x.text.length, 0) > 3000000)
     throw Error("文本过长，请分章上传");
-  return { results, warnings };
+  return { results, warnings, slideOrder };
 }

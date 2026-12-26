@@ -27,4 +27,6 @@ docs/acceptance.md
 /盲点雷达-下一阶段开发任务与验收清单.md
 *.log
 .venv/
+/ollama.exe
+/local-models/
 __pycache__/

@@ -1,6 +1,8 @@
+import { questionRecord } from "./assignment.js";
+import { updateLinks } from "./dependencies.js";
 import { region } from "./region.js";
 import { diagram } from "./diagram.js";
-import { ingest, rebuild, getMedia } from "./intake.js";
+import { ingest, rebuild, getMedia, splitPdf } from "./intake.js";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
@@ -8,7 +10,33 @@ import { mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { aiLesson, aiOverview } from "./model.js";
-import { guide, local, grade } from "./learn.js";
+import { guide } from "./learn.js";
+import {
+  analyze,
+  anchor,
+  roleOf,
+  roles,
+  setHold,
+  tagBatch,
+  revision,
+  topicInfo,
+} from "./topics.js";
+import { matches } from "./questions.js";
+import { paperEvidence, isolation } from "./papers.js";
+import { homework, linkAnswer } from "./homework.js";
+import { labs } from "./labs.js";
+import { configuration, finishTask, replan, planCourses } from "./planner.js";
+import {
+  current,
+  materialFor,
+  practiceView,
+  requestHelp,
+  saveDraft,
+  recordExposure,
+  startQuestion,
+  submit,
+  upgrade,
+} from "./training.js";
 if (existsSync(".env")) process.loadEnvFile(".env");
 const port = Number(process.env.PORT || 4321),
   host = "127.0.0.1:" + port,
@@ -19,37 +47,173 @@ db.exec(
   "CREATE TABLE IF NOT EXISTS courses(id TEXT PRIMARY KEY, updated INTEGER, content TEXT)",
 );
 const save = db.prepare("INSERT OR REPLACE INTO courses VALUES(?,?,?)");
-const read = (id) =>
-  JSON.parse(
-    db.prepare("SELECT content FROM courses WHERE id=?").get(id)?.content ||
-      "null",
+db.exec(
+  "CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value INTEGER)",
+);
+const sharedDaily = () =>
+  db.prepare("SELECT value FROM settings WHERE name='sharedDaily'").get()
+    ?.value ?? null;
+function read(id) {
+  const course = upgrade(
+    JSON.parse(
+      db.prepare("SELECT content FROM courses WHERE id=?").get(id)?.content ||
+        "null",
+    ),
   );
+  if (course && course.studySchema < 4) {
+    rebuild(course);
+    refreshPlan(course);
+    course.studySchema = 4;
+  }
+  return course;
+}
+const reservations = db.prepare(
+  "SELECT json_extract(content,'$.plan.tasks') AS slots FROM courses WHERE id<>? AND json_extract(content,'$.exam.exam')>?",
+);
+function refreshPlan(c) {
+  if (!c.exam) return;
+  const busy = reservations
+    .all(c.id, Date.now())
+    .flatMap((r) => JSON.parse(r.slots || "[]"));
+  const topics = analyze(c);
+  replan(c, topics, busy);
+  return topics;
+}
 function persist(c) {
   c.version++;
   save.run(c.id, Date.now(), JSON.stringify(c));
 }
-function view(c) {
-  const lesson = c.lessons[c.active];
-  const i = lesson?.index || 0;
-  const q = lesson?.questions[i % lesson.questions.length];
+function commit(c, refresh, daily = sharedDaily()) {
+  if (!refresh || !c.exam || (daily === null && sharedDaily() === null)) {
+    const topics = refresh ? refreshPlan(c) : undefined;
+    persist(c);
+    return topics;
+  }
+  // Plan against one snapshot. Other courses keep their last-opened order.
+  const now = Date.now();
+  const others = db
+    .prepare(
+      "SELECT id FROM courses WHERE id<>? AND json_extract(content,'$.exam.exam') IS NOT NULL",
+    )
+    .all(c.id)
+    .map(({ id }) => read(id));
+  const entries = [c, ...others].map((course) => ({
+    course,
+    topics: course.exam.exam > now ? analyze(course, now) : undefined,
+  }));
+  planCourses(entries, daily, now);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare("INSERT OR REPLACE INTO settings VALUES('sharedDaily',?)").run(
+      daily,
+    );
+    const updatePlan = db.prepare("UPDATE courses SET content=? WHERE id=?");
+    for (const other of others) {
+      if (other.exam.exam <= now) continue;
+      other.version++;
+      updatePlan.run(JSON.stringify(other), other.id);
+    }
+    persist(c);
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+  return entries[0].topics;
+}
+function view(c, library = false, calculated, browse = false) {
+  const lesson = c.lessons[c.active],
+    q = current(lesson);
+  const practicing = lesson?.stage === "practice";
+  if (practicing && !library && !browse) return practiceView(c, lesson);
+  const hidden = new Set(
+    c.files.filter((f) => f.hold || f.overlap).map((f) => f.id),
+  );
+  const blocked = isolation(c.files);
+  const topics = library ? [] : (calculated ?? analyze(c));
+  const validRefs = new Set(c.pages.filter((p) => p.on).map(revision));
   return {
-    ...c,
-    clips: c.clips?.filter(
-      (x) => !c.files.some((f) => f.hold && f.id === x.file),
+    id: c.id,
+    name: c.name,
+    version: c.version,
+    scope: c.scope,
+    start: c.start,
+    first: c.first,
+    active: c.active,
+    groups: c.groups,
+    pages: c.pages.map((p) => ({
+      ...p,
+      label: c.labels?.[anchor(p)],
+      hidePreview: matches(p.text.slice(0, 90)).length > 0,
+    })),
+    overview: c.overview,
+    papers: library ? undefined : paperEvidence(c),
+    homework: library ? homework(c) : undefined,
+    labs: library ? labs(c) : undefined,
+    topics,
+    skipped: c.skipped,
+    archives: c.archives,
+    exam: c.exam,
+    sharedDaily: sharedDaily(),
+    plan: c.plan,
+    completed: (c.completed || []).filter((d) =>
+      topics.some((t) => t.id === d.topic),
     ),
-    files: c.files.map(({ results, ...meta }) => ({
-      ...meta,
+    history: c.history
+      .filter(
+        (x) =>
+          !hidden.has(x.source?.file) &&
+          !c.reserved?.includes(x.key) &&
+          !blocked(JSON.stringify(x)),
+      )
+      .map((x) => ({
+        ...x,
+        valid: !!x.source && validRefs.has(x.source.revision),
+      })),
+    clips: c.clips
+      ?.filter((x) => !hidden.has(x.file) && !blocked(JSON.stringify(x)))
+      .map((x) => {
+        const row = c.files.find((f) => f.id === x.file)?.results[x.index];
+        return {
+          ...x,
+          stale:
+            row?.loc !== x.loc ||
+            (row?.revisions?.length || 0) !== (x.revision || 0),
+        };
+      }),
+    files: c.files.map(({ results, originalResults, ...f }) => ({
+      ...f,
+      packet:
+        hidden.has(f.id) || f.duplicate || !f.packet
+          ? undefined
+          : library
+            ? f.packet
+            : {
+                ...f.packet,
+                text: c.pages
+                  .filter((p) => p.file === f.id)
+                  .map((p) => p.text)
+                  .join("\n\n"),
+                images: [],
+              },
+      role: roleOf(f),
       parts: results.length,
     })),
-    lessons: undefined,
-    lesson: lesson
-      ? {
-          ...lesson,
-          questions: undefined,
-          question: q ? { prompt: q.prompt, fields: q.fields } : null,
-          repeat: i >= lesson.questions.length,
-        }
-      : null,
+    lesson:
+      practicing && !library
+        ? { stage: "paused", concept: lesson.concept }
+        : !library && lesson
+          ? {
+              ...lesson,
+              questions: undefined,
+              session: undefined,
+              resume: !!lesson.session,
+              question:
+                q && lesson.stage === "result"
+                  ? { prompt: q.prompt, fields: q.fields }
+                  : null,
+            }
+          : null,
   };
 }
 async function upload(r) {
@@ -80,6 +244,7 @@ async function upload(r) {
     : {
         id: randomUUID(),
         version: 0,
+        studySchema: 4,
         name,
         scope,
         start,
@@ -93,6 +258,12 @@ async function upload(r) {
   if (!c || (append && Number(form.get("version")) !== c.version))
     throw Error("资料已更新，请刷新");
   const paths = JSON.parse(form.get("paths") || "[]");
+  const before = c.files.length;
+  const options = {
+    role: String(form.get("role") || "自动识别"),
+    bundle: String(form.get("bundle") || "").trim(),
+    hold: form.get("hold") === "1",
+  };
   await ingest(
     dir,
     c,
@@ -104,14 +275,47 @@ async function upload(r) {
   );
   if (append && read(c.id).version !== c.version)
     throw Error("资料已更新，请刷新");
+  tagBatch(c, before, options);
   rebuild(c);
-  persist(c);
-  return view(c);
+  const topics = commit(c, true);
+  return view(c, form.get("library") === "1", topics);
 }
 async function update(c, b) {
   const p = Number.isInteger(b.id) ? c.pages[b.id] : null,
     L = c.lessons[c.active];
   switch (b.action) {
+    case "linkAnswer":
+      linkAnswer(c, b.question, b.choice);
+      break;
+    case "plan":
+      if (!c.groups.length) throw Error("请先确认复习范围");
+      c.exam = configuration(b.config);
+      break;
+    case "require": {
+      updateLinks(c, analyze(c), b.topic, b.required);
+      break;
+    }
+    case "rank": {
+      const t = analyze(c).find((t) => t.id === b.topic);
+      if (!t || !["", "S", "A", "B", "C"].includes(b.rank))
+        throw Error("考点或分级不存在");
+      c.ranks ??= {};
+      c.ranks[t.id] = b.rank;
+      break;
+    }
+    case "label": {
+      if (!p?.on || typeof b.name !== "string" || b.name.trim().length > 48)
+        throw Error("请检查考点名称");
+      c.labels ??= {};
+      c.labels[anchor(p)] = b.name.trim();
+      break;
+    }
+    case "finish": {
+      const t = analyze(c).find((x) => x.id === b.topic);
+      if (!t || t.canPractice || !finishTask(c, t.id, Date.now(), b.minutes))
+        throw Error("仅可确认当前计划中的阅读任务，练习需提交答案");
+      break;
+    }
     case "overview": {
       if (!c.groups.length) throw Error("请确认范围");
       try {
@@ -136,22 +340,52 @@ async function update(c, b) {
     case "manage": {
       let f = c.files.find((f) => f.id === b.file && !f.duplicate);
       if (!f) throw Error("文件不存在");
-      if (f.hold && b.op !== "hold") throw Error("请先恢复资料");
-      if (b.op === "edit") {
+      if (f.overlap && b.op !== "hold")
+        throw Error("资料与预留内容重复，请先恢复预留组");
+      if (f.hold && b.op !== "hold" && !(f.failed && b.op === "retry"))
+        throw Error("请先恢复资料");
+      if (b.op === "previewSplit") return splitPdf(dir, f, b, true);
+      if (b.op === "split") {
+        await splitPdf(dir, f, b, false);
+      } else if (b.op === "unsplit" && f.layout && f.originalResults) {
+        f.results = f.originalResults;
+        delete f.layout;
+        delete f.originalResults;
+      } else if (b.op === "edit") {
         let line = f.results[b.index];
         if (!line || typeof b.text !== "string" || b.text.length > 20000)
           throw Error("文字过长或页不存在");
+        line.revisions ??= [];
+        if (line.text !== b.text)
+          line.revisions.push({ text: line.text, at: Date.now() });
         line.text = b.text;
+        if (line.question)
+          Object.assign(line.question, questionRecord(b.text, b.index + 1));
         line.checked = true;
       } else if (b.op === "hold") {
-        f.hold = !f.hold;
+        setHold(c, f, !f.hold);
+      } else if (b.op === "bundle") {
+        if (typeof b.value !== "string" || b.value.length > 64)
+          throw Error("请检查资料组名");
+        const value = b.value.trim();
+        if (value && c.files.some((x) => x.bundle === value && x.hold))
+          throw Error("请先恢复预留组，再更正组名");
+        const main = f.packetId || f.id;
+        for (const member of c.files.filter(
+          (x) => x.id === main || x.packetId === main,
+        ))
+          member.bundle = value;
+      } else if (b.op === "role" && roles.includes(b.value)) {
+        f.role = b.value;
       } else if (b.op === "main") {
         f.main = !f.main;
       } else if (b.op === "chapter" && /^\d{0,3}$/.test(String(b.value)))
         f.chapter = b.value;
       else if (b.op === "retry" && f.failed) {
+        const { role, bundle, hold } = f;
         let bytes = readFileSync(join(dir, "files", f.id));
         c.files = c.files.filter((x) => x.id !== f.id);
+        const before = c.files.length;
         await ingest(dir, c, [
           {
             name: f.path || f.name,
@@ -159,6 +393,11 @@ async function update(c, b) {
             arrayBuffer: () => bytes,
           },
         ]);
+        tagBatch(c, before, {
+          role: role || "自动识别",
+          bundle: bundle || "",
+          hold,
+        });
       } else if (b.op === "card") {
         if (
           !f.results[b.index] ||
@@ -187,6 +426,8 @@ async function update(c, b) {
           index: b.index,
           image,
           text: b.text,
+          revision: f.results[b.index].revisions?.length || 0,
+          cell: b.cell ? String(b.cell).slice(0, 40) : null,
           type: b.type === "题目" ? "题目" : "知识卡",
           answer: String(b.answer || "").slice(0, 3000),
           mine: String(b.mine || "").slice(0, 2000),
@@ -194,7 +435,10 @@ async function update(c, b) {
           source: f.name,
         });
       } else throw Error("无效操作");
-      if (b.op !== "card") rebuild(c, b.op === "chapter");
+      if (b.op !== "card") {
+        rebuild(c, b.op === "chapter");
+        if (["split", "unsplit"].includes(b.op)) c.groups = [];
+      }
       break;
     }
     case "confirm":
@@ -209,79 +453,152 @@ async function update(c, b) {
       }
       break;
     case "open":
+    case "train":
     case "ai": {
       if (!c.groups.length || !p?.on) throw Error("请先确认范围");
       let l = c.lessons[p.id];
-      if (!l || b.action === "ai") {
-        let material;
-        if (b.action === "ai") {
-          try {
-            material = await aiLesson(p);
-          } catch (e) {
-            throw Error(
-              "AI 生成未成功，请检查模型设置或继续本地学习。" +
-                (e.message.startsWith("AI 服务") ? e.message : ""),
-            );
-          }
-        } else material = local(p);
-        if (!material)
-          material = {
-            concept: "原文阅读",
-            intro:
-              "本段文字不足以生成可核对的练习。请换一段正文，或配置模型后使用 AI 精讲。",
-            points: [p.text],
-            questions: [],
-            source: "仅阅读",
-          };
-        c.lessons[p.id] = { ...material, index: 0, stage: "lesson" };
+      if (!l)
+        l = c.lessons[p.id] = {
+          ...materialFor(p, c),
+          index: 0,
+          stage: "lesson",
+        };
+      if (b.action === "ai") {
+        if (p.unverified) throw Error("请先核对原文，再生成讲解");
+        try {
+          l.explanation = (await aiLesson(p)).explanation;
+        } catch {
+          throw Error(
+            "AI 讲解暂不可用，请确认模型服务已启动。仍可继续本地学习。",
+          );
+        }
+      }
+      if (b.action === "train") {
+        if (!l.questions.length) throw Error("请先核对材料");
+        startQuestion(c, l, l.stage === "result");
+      } else if (b.restart && l.stage === "result") {
+        l.index++;
+        delete l.result;
+        l.stage = "lesson";
       }
       c.active = p.id;
-      if (c.lessons[p.id].questions.length) c.first ??= Date.now();
+      if (l.questions.length) c.first ??= Date.now();
       break;
     }
     case "practice":
-      if (!L?.questions.length || L.stage !== "lesson")
-        throw Error("请从讲解进入练习");
-      L.stage = "practice";
+      if (L?.stage !== "lesson") throw Error("请从讲义进入练习");
+      startQuestion(c, L);
+      break;
+    case "topicHint":
+      if (!p?.on) throw Error("考点已变化，请刷新");
+      for (const [id, lesson] of Object.entries(c.lessons)) {
+        if (
+          lesson.stage === "practice" &&
+          topicInfo(c, c.pages[id]).id === topicInfo(c, p).id
+        )
+          requestHelp(lesson, { action: "hint" });
+      }
+      break;
+    case "source":
+      if (!p) throw Error("原文已变化，请刷新");
+      recordExposure(c, p.text);
+      break;
+    case "draft":
+    case "browse":
+      saveDraft(L, b);
+      break;
+    case "solution":
+    case "hint":
+      requestHelp(L, b);
       break;
     case "answer": {
-      if (L?.stage !== "practice") throw Error("请勿重复提交");
-      let q = L.questions[L.index % L.questions.length],
-        errors = grade(q, b.answers);
-      L.result = { errors, answers: b.answers, correct: q.answers };
-      c.history.push({
-        ...L.result,
-        id: c.active,
-        title: L.concept,
-        prompt: q.prompt,
-        at: Date.now(),
-        repeat: L.index >= L.questions.length,
-      });
-      L.stage = "result";
+      const topic = submit(c, L, b);
+      const elapsed = c.history.at(-1).elapsed;
+      const minutes =
+        b.minutes ?? Math.max(1, Math.min(1440, Math.ceil(elapsed / 60000)));
+      finishTask(c, topic, Date.now(), minutes);
       break;
     }
     case "review":
-      if (!L) throw Error("未选课程");
-      if (L.stage === "result") L.index++;
+      if (!L) throw Error("请先选择课堂");
+      if (L.stage === "practice") requestHelp(L, b);
+      if (L.stage === "result") {
+        L.index++;
+        delete L.result;
+      }
       L.stage = "lesson";
       break;
     case "next":
       if (L?.stage !== "result") throw Error("请先提交答案");
-      L.index++;
-      L.stage = "practice";
+      startQuestion(c, L, true);
       break;
     default:
       throw Error("未知操作");
   }
   if (read(c.id).version !== b.version) throw Error("进度已更新，请刷新页面");
-  persist(c);
-  return view(c);
+  if (b.action === "confirm" || b.action === "overview") {
+    for (const group of c.groups)
+      for (const note of group.notes) recordExposure(c, note.body);
+    if (c.overview) recordExposure(c, JSON.stringify(c.overview));
+  }
+  const active = c.lessons[c.active];
+  if (
+    active?.stage === "lesson" &&
+    ["open", "review", "ai"].includes(b.action)
+  ) {
+    recordExposure(
+      c,
+      [active.intro, ...active.points, JSON.stringify(active.explanation)].join(
+        "\n",
+      ),
+    );
+    if (active.example)
+      recordExposure(
+        c,
+        active.example.prompt + "\n答案：" + active.example.answers.join("/"),
+      );
+  }
+  const refresh = [
+    "answer",
+    "scope",
+    "confirm",
+    "manage",
+    "plan",
+    "finish",
+    "rank",
+    "label",
+    "require",
+  ].includes(b.action);
+  const topics = commit(
+    c,
+    refresh,
+    b.action === "plan" ? b.config.sharedDaily : undefined,
+  );
+  if (["draft", "source", "topicHint"].includes(b.action))
+    return { version: c.version };
+  return view(
+    c,
+    b.action === "manage" || b.action === "linkAnswer",
+    topics,
+    [
+      "browse",
+      "rank",
+      "require",
+      "label",
+      "plan",
+      "finish",
+      "overview",
+    ].includes(b.action),
+  );
 }
 const assets = {
   "/": ["index.html", "text/html"],
   "/library": ["library.html", "text/html"],
   "/library.js": ["library.js", "text/javascript"],
+  "/slides.js": ["slides.js", "text/javascript"],
   "/library.css": ["library.css", "text/css"],
+  "/study.js": ["study.js", "text/javascript"],
+  "/study.css": ["study.css", "text/css"],
   "/app.js": ["app.js", "text/javascript"],
   "/style.css": ["style.css", "text/css"],
 };
@@ -321,7 +638,7 @@ createServer(async (r, s) => {
         });
       if (path === "/api/course") {
         let c = read(url.searchParams.get("id"));
-        if (c) return json(view(c));
+        if (c) return json(view(c, url.searchParams.get("view") === "library"));
       }
       if (path === "/api/media") {
         const params = url.searchParams,
@@ -332,11 +649,20 @@ createServer(async (r, s) => {
         if (!c || !Number.isInteger(i) || i < 1 || i > 5000)
           throw Error("页码无效");
         const f = c.files.find((x) => x.id === id && !x.duplicate);
-        if (!f || (f.hold && op !== "details"))
+        if (!f || ((f.hold || f.overlap) && op !== "details"))
           throw Error("找不到文件或已隔离");
         if (op === "details")
           return json(
-            f.hold ? { ...f, results: [], related: [], match: null } : f,
+            f.hold || f.overlap
+              ? {
+                  ...f,
+                  originalResults: undefined,
+                  packet: undefined,
+                  results: [],
+                  related: [],
+                  match: null,
+                }
+              : { ...f, originalResults: undefined, role: roleOf(f) },
           );
         if (op === "clip") {
           let item = c.clips?.find(
@@ -364,7 +690,9 @@ createServer(async (r, s) => {
             (x) =>
               x.id === url.searchParams.get("id") &&
               x.results.length &&
-              !x.hold,
+              !x.hold &&
+              !x.overlap &&
+              !x.duplicate,
           );
         if (f) {
           s.writeHead(200, {

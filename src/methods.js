@@ -1,0 +1,369 @@
+// Every scored exercise below is constructed together with its solution.
+export const methods = {
+  cacheRole: [
+    "Cache 作用与局部性",
+    "理解",
+    12,
+    "先看下一次访问的是同一地址还是相邻地址。前者利用时间局部性，后者利用空间局部性。",
+  ],
+  cacheMapping: [
+    "Cache 映射方式判断",
+    "理解",
+    15,
+    "先数一个主存块可选的行数。只有一行是直接映射，限定在一组内多行是组相联，可选任意行是全相联。",
+  ],
+  cacheHit: [
+    "Cache 命中率",
+    "计算",
+    15,
+    "先核对访问总次数和未命中次数是否来自同一轮统计。命中率等于命中次数除以访问总次数。",
+  ],
+  cacheTime: [
+    "Cache 平均访问时间",
+    "计算",
+    20,
+    "先看未命中时间是否包含查 Cache 的时间。只给额外开销时，平均时间等于命中时间加上未命中率乘额外开销。",
+  ],
+  cache: [
+    "Cache 直接映射",
+    "计算",
+    25,
+    "先统一成字节，2ⁿ 个位置需要 n 位。用块大小算偏移，再用容量除以块大小算行数。",
+  ],
+  stack: [
+    "栈操作",
+    "应用",
+    15,
+    "把栈写成从左到右的序列。入栈写在右边，出栈只删最右一项。",
+  ],
+  series: [
+    "串联电路",
+    "计算",
+    20,
+    "同一路径的电流处处相等。串联电阻先相加，再用总电压除以总电阻。",
+  ],
+  ohm: [
+    "欧姆定律",
+    "计算",
+    15,
+    "电压用伏特、电阻用欧姆、电流用安培。先圈出已知的两个量，用 U = IR 求第三个量。",
+  ],
+  ll: [
+    "LL(1) 预测分析表",
+    "综合",
+    30,
+    "先圈出能推出空串的符号。按各候选式能读到的首符号填列，能推出空串时还要看左侧非终结符的 FOLLOW。",
+  ],
+  first: [
+    "FIRST 与 FOLLOW 集",
+    "应用",
+    20,
+    "FIRST 表示开头可能出现什么，FOLLOW 表示某非终结符后面能紧跟什么。空串 ε 不属于 FOLLOW。",
+  ],
+  nfa: [
+    "NFA 转 DFA",
+    "应用",
+    25,
+    "把一组当前可能状态当成 DFA 的一个状态。每读一个字符，先求所有可达状态的并集，再补 ε 闭包。",
+  ],
+  elasticity: [
+    "需求价格弹性",
+    "计算",
+    15,
+    "取需求量相对变化率的绝对值，除以价格相对变化率的绝对值。",
+  ],
+};
+export function detect(text) {
+  const t = text.normalize("NFKC");
+  if (unsupported(t)) return null;
+  if (/cache|高速缓[冲存]/i.test(t)) {
+    if (/平均(?:访存|访问|存取)时间|\bAMAT\b/i.test(t)) return "cacheTime";
+    if (/命中率|缺失率|失效率/.test(t)) return "cacheHit";
+    if (/判断|是否|哪种映射|映射方式/.test(t)) return "cacheMapping";
+    if (/作用|用途|局部性|为什么|为何/.test(t)) return "cacheRole";
+    if (/直接映[射像]/.test(t)) return "cache";
+    return null;
+  }
+  if (/入栈|出栈|后进先出|先进后出/.test(t) && t.includes("栈")) return "stack";
+  if (/LL\s*\(\s*1\s*\)|预测分析表/i.test(t)) return "ll";
+  if (/FIRST|FOLLOW/i.test(t) && /文法|产生式|空串|符号|集|求解/.test(t))
+    return "first";
+  if (/NFA|非确定.{0,3}自动机/i.test(t) && /DFA|确定化|子集构造/i.test(t))
+    return "nfa";
+  if (/串联/.test(t) && /电阻|电流|电压|Ω/.test(t) && !/并联|交流/.test(t))
+    return "series";
+  if (/欧姆定律|U\s*=\s*I\s*[·×*]?\s*R\b/i.test(t)) return "ohm";
+  if (/需求价格弹性/.test(t)) return "elasticity";
+  return null;
+}
+export function unsupported(t) {
+  if (
+    /(?:不(?:讨论|考|是|采用|涉及|讲)|排除|忽略).{0,8}(?:直接映|cache|LL\s*\(1\)|预测分析表)|(?:直接映[射像]|LL\s*\(1\)|预测分析表).{0,4}(?:除外|不考)/i.test(
+      t,
+    )
+  )
+    return true;
+  if (!/cache|高速缓[冲存]/i.test(t)) return false;
+  return (
+    /按字编址|多级|两级|二级缓存|缺少条件|条件不足|无法确定/.test(t) ||
+    (/(?:组|全)相联/.test(t) && !/判断|是否|哪种映射|映射方式/.test(t))
+  );
+}
+function grammar(i, table) {
+  const x = "adghjkmprtvw"[i],
+    y = "bcefilnoqsuz"[i];
+  const suffix = i % 2 === 0,
+    rhs = suffix ? "A " + y : y + " A";
+  const follow = suffix ? y : "#",
+    intro =
+      "文法 S → " +
+      rhs +
+      "，A → " +
+      x +
+      " | ε。S 为开始符号，# 表示输入结束，ε 表示空串。";
+  const firstS = suffix ? [x, y].sort().join(",") : y;
+  const why = suffix
+    ? "A 可空，所以 S 的首符号可能是 " + x + "，也可能是 " + y + "。"
+    : "S 必须先读到 " + y + "，不能直接从 A 开始。";
+  const after = suffix
+    ? "A 后紧跟终结符 " + y + "。"
+    : "A 位于右端，继承 FOLLOW(S) 中的结束符 #。";
+  if (!table)
+    return {
+      prompt: intro + " 求下列集合。多个元素用逗号隔开，顺序不限。",
+      fields: ["FIRST(A)", "FIRST(S)", "FOLLOW(A)"],
+      answers: [x + ",ε", firstS, follow],
+      kind: "set",
+      steps: ["由 A 的两个候选式得到 " + x + " 和 ε。", why, after],
+    };
+  const fields = [
+    "M[S," + y + "]",
+    "M[A," + x + "]",
+    "M[A," + follow + "]",
+    "M[S," + x + "]",
+  ];
+  return {
+    prompt:
+      intro + " 填写预测分析表的指定单元格，只填产生式右部。无可用产生式填 ×。",
+    fields,
+    answers: [rhs, x, "ε", suffix ? rhs : "×"],
+    kind: "grammar",
+    steps: [
+      why + " 应填入 S 的产生式右部。",
+      "看到 " + x + "，选能直接读入它的候选式。",
+      after + " 此处用 A → ε，表中没有 ε 输入列。",
+      why + (suffix ? " 选择 S 的产生式。" : " 此格为出错项。"),
+    ],
+  };
+}
+function problem(key, i) {
+  if (key === "cacheRole") {
+    const same = i % 2 === 0;
+    const address = 64 * (i + 1);
+    return {
+      prompt: `Cache 每块 64 字节，刚读入字节地址 ${address} 所在块，随即再次访问地址 ${address + (same ? 0 : 1)}。这次复用主要体现哪种局部性？`,
+      fields: ["填时间或空间"],
+      answers: [same ? "时间" : "空间"],
+      steps: [
+        same
+          ? "短期内再次访问同一地址，体现时间局部性。"
+          : "两个地址相邻且在同一块内，体现空间局部性。",
+      ],
+    };
+  }
+  if (key === "cacheMapping") {
+    const lines = 16 * (i + 1),
+      mode = i % 3;
+    const choices = [1, 4, lines][mode];
+    return {
+      prompt: `Cache 共 ${lines} 行。每个主存块只能放在固定的 ${choices} 个候选行之一。判断映射方式。`,
+      fields: ["直接映射、组相联或全相联"],
+      answers: [["直接映射", "组相联", "全相联"][mode]],
+      steps: [
+        [
+          "只有一行可用，属于直接映射。",
+          "每块可在固定组内的四行中选择，属于四路组相联。",
+          "每行都能放这个块，属于全相联。",
+        ][mode],
+      ],
+    };
+  }
+  if (key === "cacheHit") {
+    const total = 100 * (i + 2),
+      missed = (i + 2) * (i + 3);
+    return {
+      prompt: `同一轮 Cache 访问共 ${total} 次，其中 ${missed} 次未命中。求命中率。`,
+      fields: ["命中率 / %"],
+      answers: [String(97 - i)],
+      steps: [
+        `先减去未命中次数，再除以总次数。(${total} − ${missed}) ÷ ${total} = ${97 - i}%。`,
+      ],
+    };
+  }
+  if (key === "cacheTime") {
+    const hit = i + 1,
+      missRate = i + 5,
+      penalty = 100;
+    const average = hit + (missRate * penalty) / 100;
+    return {
+      prompt: `单级 Cache 每次查询 ${hit} ns，命中率 ${100 - missRate}%，未命中时另需 ${penalty} ns。求平均访问时间。`,
+      fields: ["平均访问时间 / ns"],
+      answers: [String(average)],
+      steps: [
+        `每次都需查询，额外开销只在未命中时发生。${hit} + ${missRate}% × ${penalty} = ${average} ns。`,
+      ],
+    };
+  }
+  if (key === "ll" || key === "first") return grammar(i, key === "ll");
+  if (key === "nfa") {
+    const a = 3 * i,
+      b = a + 1,
+      c = b + 1,
+      extra = i % 2 === 0;
+    return {
+      prompt:
+        "初态为 " +
+        a +
+        "。仅有边 " +
+        a +
+        " —ε→ " +
+        b +
+        "，" +
+        b +
+        " —a→ " +
+        c +
+        (extra ? "，" + a + " —a→ " + b : "") +
+        "。用子集构造法确定化，填写状态编号集合，用逗号分隔。",
+      fields: ["初始 ε 闭包", "从初始闭包读 a 后的闭包"],
+      answers: [a + "," + b, extra ? b + "," + c : String(c)],
+      kind: "set",
+      steps: [
+        "不读字符也能从 " + a + " 到 " + b + "，保留初态本身。",
+        "逐个检查闭包中状态的 a 边，取并集后再求 ε 闭包。",
+      ],
+    };
+  }
+  if (key === "elasticity") {
+    const p = i + 2,
+      e = ((i * 3) % 5) + 1;
+    return {
+      prompt:
+        "价格上涨 " +
+        p +
+        "%，需求量下降 " +
+        p * e +
+        "%。按原值计算，求需求价格弹性系数的绝对值。",
+      fields: ["弹性绝对值"],
+      answers: [String(e)],
+      steps: [
+        "需求量变化率除以价格变化率并取绝对值，得到 " +
+          p * e +
+          " ÷ " +
+          p +
+          " = " +
+          e +
+          "。",
+      ],
+    };
+  }
+  const r = i + 2,
+    s = 2 * (i + 1),
+    amp = 2 + (i % 4);
+  if (key === "series") {
+    const u = (r + s) * amp;
+    return {
+      prompt:
+        "理想直流电源 " +
+        u +
+        " V，两只电阻 R₁ = " +
+        r +
+        " Ω、R₂ = " +
+        s +
+        " Ω 串联。求下列量，只填数值。",
+      fields: ["总电阻 / Ω", "总电流 / A", "R₂ 分压 / V"],
+      answers: [r + s, amp, s * amp].map(String),
+      steps: [
+        "串联电阻相加，R = " + r + " + " + s + " = " + (r + s) + " Ω。",
+        "I = U / R = " + u + " / " + (r + s) + " = " + amp + " A。",
+        "U₂ = I R₂ = " +
+          amp +
+          " × " +
+          s +
+          " = " +
+          amp * s +
+          " V。两段电压之和应为 " +
+          u +
+          " V。",
+      ],
+    };
+  }
+  const u = r * amp;
+  return i % 2
+    ? {
+        prompt: "电阻 " + r + " Ω，端电压 " + u + " V。求电流，只填数值。",
+        fields: ["电流 / A"],
+        answers: [String(amp)],
+        steps: ["I = U / R = " + u + " / " + r + " = " + amp + " A。"],
+      }
+    : {
+        prompt:
+          "电阻 " + r + " Ω，通过的电流为 " + amp + " A。求端电压，只填数值。",
+        fields: ["电压 / V"],
+        answers: [String(u)],
+        steps: ["U = IR = " + amp + " × " + r + " = " + u + " V。"],
+      };
+}
+export function lessonFor(key) {
+  const [concept, , , hint] = methods[key];
+  const teaching = {
+    cacheRole: [
+      "Cache 把近期可能再用的数据留在处理器附近，减少访问慢速主存的次数。",
+      "以下练习假定按字节访问，已读入的块在下次访问前没有被替换。",
+    ],
+    cacheMapping: [
+      "把 Cache 想成一排储物格。映射规则决定每件物品允许放进哪些格子。",
+      "只按允许放置的位置判断，不按当前有几行空闲判断。",
+    ],
+    cacheHit: [
+      "如果要读的块已经在 Cache 中，就记为一次命中。",
+      "已知同一轮访问总数和未命中数时可直接计算。只有访问序列时还需知道初态、映射和替换规则。",
+    ],
+    cacheTime: [
+      "每次访问都要先查 Cache，找不到时才支付额外等待时间。",
+      "本例只考虑单级串行查询。若给的是未命中总时间，先扣掉其中的查询时间。",
+    ],
+    series: [
+      "把串联电阻看成同一根水管上的两段阻力。沿途电流相同，电源电压分摊在各段上。",
+      "只适用于同一路径、没有分支的理想电阻。验算时把各段压降相加。",
+    ],
+    ohm: [
+      "同一个线性电阻上，电压增大一倍，电流也增大一倍。",
+      "适用于阻值不变的欧姆元件。毫安必须先换算成安培。",
+    ],
+    ll: [
+      "把预测分析表想成按两条线索查阅的索引。行是待展开的非终结符，列是下一个输入字符。",
+      "FIRST 是推导串可能的首符号，FOLLOW 是能紧随非终结符的终结符或结束标志。ε 不占输入列。同格出现两个不同产生式说明文法有冲突。",
+    ],
+    first: [
+      "读一句话时，先看它能以什么词开头，再看哪个词可以接在它后面。",
+      "求序列的 FIRST 时，只有前面的符号可空，才继续看下一项。右侧余串可空时要继承左部的 FOLLOW。",
+    ],
+    nfa: [
+      "NFA 可以同时沿多条路走。DFA 用一个集合记下所有仍有可能的位置。",
+      "闭包包含状态自己。每个不同集合只建一个状态，含原接受态的集合就是接受态。",
+    ],
+    elasticity: [
+      "需求价格弹性比较需求量变化的相对幅度和价格变化的相对幅度。",
+      "这里采用以原值为基准的百分比，题目若要求弧弹性或中点法，请改用相应定义。",
+    ],
+  }[key];
+  return {
+    concept,
+    intro: teaching[0],
+    points: [hint, teaching[1]],
+    example: problem(key, 0),
+    questions: Array.from({ length: 11 }, (_, i) => problem(key, i + 1)),
+    source: "本地方法课 · 按题目条件计算",
+    method: key,
+  };
+}

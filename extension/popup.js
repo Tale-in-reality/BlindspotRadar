@@ -1,3 +1,14 @@
+let captured = null;
+function syncLayout() {
+  const valid = captured && packet && packet.text === captured.text;
+  $("layoutBox").hidden = !valid;
+  if (!valid || !$("withLayout").checked) {
+    if (packet) delete packet.layout;
+    return;
+  }
+  packet.layout = captured.layout;
+}
+
 const $ = (id) => document.getElementById(id);
 const BASE = "http://127.0.0.1:4321";
 let packet = null,
@@ -101,6 +112,7 @@ function syncPacket() {
   if (!packet) return null;
   packet.text = $("draft").value;
   packet.questions = blockCount(packet.text);
+  syncLayout();
   return packet;
 }
 function updateButtons() {
@@ -175,7 +187,11 @@ async function collect() {
   const data = frames
     .map((x) => x.result)
     .filter(Boolean)
-    .sort((a, b) => String(b.text || "").length - String(a.text || "").length)[0];
+    .sort(
+      (a, b) =>
+        Number(b.selected) - Number(a.selected) ||
+        String(b.text || "").length - String(a.text || "").length,
+    )[0];
   if (!data) throw Error("未找到可读内容，请使用截图或打印 PDF");
   if (data.blocked) throw Error(data.blocked);
   if (!String(data.text || "").trim())
@@ -210,6 +226,40 @@ async function collect() {
     (packet.title || "未命名页面") +
     " · 仅当前可见内容，请检查后发送";
   $("draft").value = packet.text;
+  captured =
+    data.layout &&
+    packet.missing === missingItems.length &&
+    data.text === packet.text &&
+    data.layout.groups.length === packet.questions
+      ? { text: packet.text, layout: data.layout }
+      : null;
+  $("withLayout").checked = false;
+  $("withLayout").onchange = syncLayout;
+  $("layoutPreview").replaceChildren();
+  if (captured) {
+    const blocks = bspotBlocks(packet.text);
+    for (const [i, link] of captured.layout.groups.entries()) {
+      const line = document.createElement("p");
+      line.textContent =
+        (captured.layout.partial ? "部分选区 · " : "") +
+        "第 " +
+        (i + 1) +
+        " 题 · " +
+        blocks[i] +
+        " · " +
+        link.pictures.length +
+        " 张图 · " +
+        link.missing.length +
+        " 张缺图";
+      for (const j of link.pictures) {
+        const img = document.createElement("img");
+        img.src = packet.images[j];
+        line.append(img);
+      }
+      $("layoutPreview").append(line);
+    }
+  }
+  syncLayout();
   $("pics").replaceChildren();
   for (const url of packet.images) {
     const im = new Image();
@@ -250,6 +300,11 @@ function waitComplete(tabId) {
 }
 $("draft").oninput = () => {
   if (!packet) return;
+  if (captured && $("draft").value !== captured.text) {
+    captured = null;
+    $("layoutNotice").hidden = false;
+    $("layoutPreview").replaceChildren();
+  }
   syncPacket();
   renderPreview();
   updatePrivacy();
@@ -258,6 +313,10 @@ $("privacyOk").onchange = updatePrivacy;
 $("cancel").onclick = () => {
   if (sending) return;
   packet = null;
+  captured = null;
+  $("layoutPreview").replaceChildren();
+  $("layoutBox").hidden = true;
+  $("layoutNotice").hidden = true;
   privacyRemoved = 0;
   privacyBlocked = false;
   $("draft").value = "";

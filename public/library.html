@@ -49,11 +49,42 @@
         <p>
           在浏览器扩展管理页开启开发者模式，加载项目中的 extension
           文件夹。登录后打开已公布的作业或课程，展开解析，点击扩展图标，预览题数、图片数和缺失项后，可「保存采集包」并在下方选择
-          .bspot 文件导入，或点「直送到资料中心」在本页选择课程后导入。只采当前可见内容，不读取登录信息。不能完整显示时，改用长截图。雨课堂课件优先从学习日志打印为
+          .bspot
+          文件导入，或点「直送到资料中心」在本页选择课程后导入。只采当前可见内容，不读取登录信息。不能完整显示时，改用长截图。雨课堂课件优先从学习日志打印为
           PDF，多联版在下方按行列拆页。
         </p>
       </details>
+      <fieldset class="purpose">
+        <legend>这批资料的用途</legend>
+        <label
+          >类别
+          <select id="role">
+            <option>自动识别</option>
+            <option>课件</option>
+            <option>教材</option>
+            <option>作业</option>
+            <option>实验</option>
+            <option>试卷</option>
+            <option>答案</option>
+            <option>其他</option>
+          </select></label
+        >
+        <label
+          >资料组
+          <input
+            id="bundle"
+            maxlength="64"
+            placeholder="如 2025 年 A 卷（选填）"
+        /></label>
+        <label
+          ><input type="checkbox" id="holdBatch" /> 预留整批，不参与教学</label
+        >
+        <em
+          >同一套试卷或作业、配图和答案填相同组名。选为“答案”的文件只在资料中心查看。</em
+        >
+      </fieldset>
       <div id="pending"></div>
+      <div id="imageQueue" hidden></div>
       <progress id="progress" hidden></progress>
       <div id="status" role="status"></div>
     </section>
@@ -74,6 +105,7 @@
       <p id="recvStatus" role="status"></p>
     </section>
     <div id="quality"></div>
+    <section id="evidence" class="box" hidden></section>
     <details>
       <summary>质量报告 · 重复、缺页、乱码及 OCR 复核</summary>
       <ul class="scroll" id="issues"></ul>
@@ -94,5 +126,6 @@
       </div>
     </section>
   </main>
+  <script src="/slides.js"></script>
   <script src="/library.js"></script>
 </html>

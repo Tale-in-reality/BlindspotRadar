@@ -15,7 +15,24 @@ const btn = (text, act, id = "", cls = "") =>
 const src = (p) =>
   `${h(p.name)} · ${h(p.loc)}${p.end ? " 至 " + h(p.end) : ""}`;
 const ref = (p) =>
-  `<details><summary>查阅原文 · ${src(p)}</summary><pre>${h(p.text)}</pre><a href="/api/file?course=${c.id}&id=${p.file}">下载原始文件 ↓</a> · <a href="/library?id=${c.id}&file=${p.file}&part=${p.partIndex || 0}">去资料中心核对原页 →</a></details>`;
+  `<details><summary data-source="${p.id}">查阅原文 · ${src(p)}</summary><pre>${h(p.text)}</pre><a href="/api/file?course=${c.id}&id=${p.file}">下载原始文件 ↓</a> · <a href="/library?id=${c.id}&file=${p.file}&part=${p.partIndex || 0}">去资料中心核对原页 →</a></details>`;
+let pending = Promise.resolve();
+function background(params) {
+  const course = c;
+  const write = pending.then(async () => {
+    const result = await api("action", {
+      course: course.id,
+      version: course.version,
+      ...params,
+    });
+    course.version = result.version;
+  });
+  pending = write.catch((e) => {
+    $("#notice").textContent = e.message;
+    $("#notice").hidden = false;
+  });
+  return write;
+}
 async function api(path, body) {
   let res = await fetch(
     "/api/" + path,
@@ -39,6 +56,7 @@ async function run(fn, ai = false) {
   $("#notice").hidden = true;
   $("#busy").hidden = false;
   try {
+    await pending;
     await fn();
   } catch (e) {
     $("#notice").textContent = e.message;
@@ -50,6 +68,7 @@ async function run(fn, ai = false) {
 }
 function show(next) {
   tab = next;
+  history.replaceState(null, "", c ? "/?course=" + c.id : "/");
   $("#lib").href = "/library" + (c ? "?id=" + c.id : "");
   window.scrollTo(0, 0);
   $("#switch").innerHTML =
@@ -65,6 +84,9 @@ function show(next) {
     ? `<div class="row"><b>${h(c.name)}</b><nav>${[
         ["scope", "资料与范围"],
         ["guide", "课程导读"],
+        ["map", "考点地图"],
+        ["plan", "突击计划"],
+        ["radar", "盲区复习"],
         ["learn", "速成课堂"],
         ["history", "练习记录"],
       ]
@@ -75,14 +97,31 @@ function show(next) {
     new: create,
     scope: scopeView,
     guide: overview,
+    map: mapView,
+    plan: planView,
+    radar: radarView,
     learn: learn,
     history: historyView,
   }[tab]();
+  if ($("#answer")) {
+    const item = sessionStorage.getItem(draftId());
+    const saved = item ? JSON.parse(item) : c.lesson;
+    $("#answer [name=confidence]").value = saved.confidence || "0";
+    document
+      .querySelectorAll("#answer [name=answers]")
+      .forEach((field, i) => (field.value = saved.draft[i] ?? ""));
+    if (
+      item &&
+      (JSON.stringify(saved.draft) !== JSON.stringify(c.lesson.draft) ||
+        saved.confidence !== (c.lesson.confidence || 0))
+    )
+      background({ ...draft(), action: "draft" });
+  }
 }
 function create() {
   return `<section class="hero">
 <div><small>期末突击学习空间</small><h1>从一份课件，<br>到独立做对一道题<span>。</span></h1>
-<p>圈定考点，跟着例题走一遍，再用新题检验自己。</p>
+<p>圈定考点，安排剩余时间，再用新题检验自己。</p>
 ${btn("体验示例课：Cache 地址划分 →", "demo", "", "ghost")}</div>
 <svg viewBox="0 0 300 245" aria-hidden="true"><g transform="translate(150 123)" fill="none" stroke="#829a90">
 ${[35, 68, 101, 133].map((r) => `<circle r="${r}" stroke-dasharray="${r === 133 ? "3 6" : "0"}"/>`).join("")}
@@ -98,23 +137,22 @@ ${[35, 68, 101, 133].map((r) => `<circle r="${r}" stroke-dasharray="${r === 133 
 function scopeView() {
   return `<div class="box"><small>01 / 核对输入</small><h2>资料与范围</h2>${c.files.map((f) => `<details ${f.warnings.length ? "open" : ""}><summary>${h(f.name)} · ${c.pages.filter((p) => p.file === f.id).length} 段</summary><p class="warn">${h(f.warnings.join("；") || "已读取文本，图片与公式请核对原文。")}</p></details>`).join("")}
 <form id="scope" class="row"><input name="scope" value="${h(c.scope)}" placeholder="第1～6章，第4章不考浮点数"><button class="ghost">重新识别</button></form>
-<p>用逗号分开条件。按文字匹配的排除项会排除整段，复杂范围请手动核对。可先点文件名读原文。</p></div>
+<p>可填写「只考 3.2」或「第1～6章，第4章不考浮点数」。排除标题会沿用到下一处章节标题，请核对未标明小节的续页。</p></div>
 <form id="confirm" class="box"><div class="row"><h2>确认纳入内容</h2><div>${btn("全选", "all", "", "link") + btn("清空", "none", "", "link")}</div></div>
-${c.pages.map((p) => `<div class="part"><label><input type="checkbox" name="ids" value="${p.id}" ${p.on ? "checked" : ""}><b>${p.ch ? "第 " + p.ch + " 章" : "章号未知"}</b> · ${h(p.reason)}</label><p>${h(p.text.slice(0, 90))}</p>${ref(p)}</div>`).join("")}
+${c.pages.map((p) => `<div class="part"><label><input type="checkbox" name="ids" value="${p.id}" ${p.on ? "checked" : ""}><b>${p.section || (p.ch ? "第 " + p.ch + " 章" : "章号未知")}</b> · ${h(p.reason)}${p.unverified ? " · 待校对，仅阅读" : ""}</label><p>${p.hidePreview ? "含练习原题，展开后将记录查看。" : h(p.text.slice(0, 90))}</p>${ref(p)}</div>`).join("")}
 <div class="row sticky"><b id="count">已选 ${c.pages.filter((p) => p.on).length} 段</b><button>确认范围，生成导读 →</button></div></form>`;
 }
 function overview() {
-  let cards = c.groups.flatMap((g) => g.cards),
-    top =
-      cards.find((k) => /直接映[射像]|入栈|出栈/.test(c.pages[k.id].text)) ||
-      cards.find((k) => c.pages[k.id].text.length > 45) ||
-      cards[0];
-  return `<section class="hero"><div><small>02 / 课程导读 · ${cards.length} 段资料</small><h2>从「${h(top.title)}」开始</h2><p>先了解 ${h(
-    c.groups
-      .slice(0, 5)
-      .map((g) => g.cards[0].title)
-      .join(" → "),
-  )}。<br>每学一段，先看例题，再合上资料自己做。</p>${c.lesson ? btn("继续上次学习 →", "learn") : btn("开始第一节 →", "open", top.id)}</div></section>
+  const task = nextTask(),
+    top = c.topics.find((t) => t.id === task?.topic) || c.topics[0];
+  if (!top) return '<section class="box">请先确认范围。</section>';
+  const active = c.lesson && c.lesson.stage !== "result";
+  return `<section class="hero course-intro"><div><small>${task ? "计划中的下一项" : "课程导读 · " + c.groups.length + " 组资料"}</small>
+  <h2>${active ? "继续「" + h(c.lesson.concept) + "」" : "从「" + h(top.name) + "」开始"}</h2>
+  <p>${active ? "上次的学习位置已保留。" : h(task?.reason || top.reason) + " · 预计 " + (task?.minutes || top.minutes) + " 分钟"}</p>
+  ${active ? btn("继续上次学习 →", "learn") : task?.review ? btn("开始复测 →", "train", task.page) : btn(task ? "开始任务 →" : "开始第一节 →", "startTask", top.page)}
+  </div><div class="course-score"><strong>${stats().done}<span> / ${stats().all}</span></strong><em>曾独立答对的考点</em></div></section>
+  ${shortcuts()}
 <section class="box"><div class="row"><small>课前准备</small>${list.ai ? btn("生成 AI 导读与首章精讲", "overview", "", "ghost") : ""}</div>${c.overview ? `<h2>课程导读</h2><p>${h(c.overview.orientation)}</p><ol>${c.overview.route.map((x) => "<li>" + h(x) + "</li>").join("")}</ol><h3>首章精讲</h3><p>${h(c.overview.chapter)}</p><ul>${c.overview.essentials.map((x) => "<li>" + h(x) + "</li>").join("")}</ul><em>AI 依据章节标题与首章摘要生成，请对照下方原文。</em>` : "<p>下方为原文自动摘录，顺序参考重点词与练习线索，不代表考试概率。</p>"}</section>${c.groups
     .map(
       (
@@ -126,35 +164,68 @@ ${g.cards.map((k) => `<div class="part"><div class="row"><div><em>#${k.id + 1} �
 }
 function learn() {
   const l = c.lesson,
-    p = c.pages[c.active],
+    p = c.pages?.[c.active],
     q = l.question;
   let content = "";
   if (l.stage === "lesson") {
     const ex = l.example;
-    content = `<p class="intro">${h(l.intro)}</p><ol>${l.points.map((s) => `<li>${h(s)}</li>`).join("")}</ol>${ref(p)}
+    content = `${l.explanation ? `<aside class="ai-note"><small>AI 补充讲解 · 请对照原文</small><h3>${h(l.explanation.title)}</h3><p>${h(l.explanation.intro)}</p><ul>${l.explanation.points.map((t) => "<li>" + h(t) + "</li>").join("")}</ul></aside>` : ""}<p class="intro">${h(l.intro)}</p><ol>${l.points.map((s) => `<li>${h(s)}</li>`).join("")}</ol>${ref(p)}
  ${
    ex
      ? `<article><small>例题拆解</small><h3>${h(ex.prompt)}</h3><ol>${[
-         ...ex.steps,
+         ...(l.method === "cache" ? [...ex.steps].reverse() : ex.steps),
        ]
-         .reverse()
          .map((x) => `<li>${h(x)}</li>`)
          .join(
            "",
          )}</ol><strong>${ex.fields.map((f, i) => h(f) + "：" + h(ex.answers[i])).join("　")}</strong></article>`
      : ""
  }
- <div class="row">${list.ai ? btn("生成本段 AI 精讲", "ai", p.id, "ghost") : btn("换一段资料", "guide", "", "link")}${ex ? btn("独立做一道新题 →", "practice") : ""}</div>`;
+ <div class="row">${list.ai ? btn("生成本段 AI 精讲", "ai", p.id, "ghost") : btn("换一段资料", "guide", "", "link")}${ex ? btn(l.resume ? "回到原题 →" : "独立做一道新题 →", "practice") : btn("查看复习计划", "plan")}</div>`;
   } else if (l.stage === "practice")
-    content = `<article><small>${l.repeat ? "题库已轮完 · 本题为重练" : l.index ? "换题验证" : "独立练习"}</small><h3>${h(q.prompt)}</h3></article>
- <form id="answer"><div class="cols">${q.fields.map((f) => `<label>${h(f)}<input required name="answers" maxlength="300" autocomplete="off"></label>`).join("")}</div><div class="row">${btn("回看讲义", "review", "", "link")}<button>提交答案 →</button></div></form>`;
+    content = `<article><small>${l.answerSeen ? "已看同题答案 · 仅作练习" : l.repeat || l.promptSeen ? "已见题 · 本次重练" : l.helpLevel ? "已使用帮助" : l.index ? "换题验证" : "独立练习"}</small><h3>${h(q.prompt)}</h3></article>
+    ${l.hint ? `<p class="tip">${h(l.hint)}</p>` : ""}
+    ${l.solution ? `<article><strong>参考答案：${h(l.solution.answers.join(" / "))}</strong><ol>${l.solution.steps.map((s) => "<li>" + h(s) + "</li>").join("")}</ol></article>` : ""}
+    <form id="answer"><div class="cols">${q.fields.map((f, i) => `<label>${h(f)}<input required name="answers" maxlength="300" autocomplete="off" value="${h(l.draft[i])}"></label>`).join("")}</div>
+    <label>提交前有多大把握？ <select name="confidence"><option value="0">暂不记录</option><option value="1">完全靠猜</option><option value="2">不太确定</option><option value="3">比较确定</option><option value="4">非常确定</option></select></label>
+    ${l.planned ? '<label>本题实际用时（分钟）<input type="number" name="minutes" min="1" max="1440" placeholder="留空按打开题目至提交计时，含离开时间"></label>' : ""}
+    <div class="row practice-actions"><div>${btn("看不懂题 · 第一步", "hint", "", "ghost")}${btn("回看讲义", "review", "", "link")}${l.solution ? "" : btn("查看本题解析", "solution", "", "link")}</div><button>提交答案 →</button></div></form>`;
   else {
-    const { errors, answers, correct } = l.result;
-    content = `<article><small>${errors.length ? "需要补习 · " + errors.length + " 处待修正" : "本题答对 · 不等于长期掌握"}</small><h3>${h(q.prompt)}</h3><p>你的答案：${h(answers.join(" / "))}　参考答案：${h(correct.join(" / "))}</p>
- ${errors.map((e) => `<h3>${h(e.name)}：${h(e.given)} → ${h(e.answer)}</h3><p>${h(e.help)}</p>`).join("") || "可以再用一道题检查自己，或回到课程导读。"}</article>
- <div class="row">${btn("回看讲义", "review", "", "ghost") + btn(errors.length ? "已补习，换题验证 →" : "继续练习 →", "next")}</div>`;
+    const { errors, answers, correct, steps, independent, confidence } =
+      l.result;
+    content = `<article><small>${errors.length ? "需要补习 · " + errors.length + " 处待修正" : "本题答对 · 不等于长期掌握"}</small>
+      <h3>${h(q.prompt)}</h3><p>你的答案：${h(answers.join(" / "))}　参考答案：${h(correct.join(" / "))}</p>
+      ${errors.map((e) => `<h3>${h(e.name)}：${h(e.given)} → ${h(e.answer)}</h3><p>${h(e.help)}</p>`).join("")}
+      ${steps?.length ? `<details><summary>查看完整步骤</summary><ol>${(l.method === "cache" ? [...steps].reverse() : steps).map((t) => "<li>" + h(t) + "</li>").join("")}</ol></details>` : ""}</article>
+      <p class="tip">${errors.length ? (confidence >= 3 ? "先核对自己选用的方法与适用条件，再做一题。" : "先回看出错的这一步，再独立换题验证。") : !independent || confidence === 1 ? "需要再用未见过的题目独立验证。" : l.result.delayed ? "本次间隔复测通过。" : c.exam && c.history.at(-1).at + 86400000 >= c.exam.exam ? "距考试不足一次完整的 24 小时间隔，考前无法完成延迟复测。" : "24 小时后可复测，具体安排请查看突击计划。"}</p>
+      <div class="row">${btn("回看讲义", "review", "", "ghost") + btn("查看盲区", "radar", "", "link") + btn(errors.length ? "已补习，换题验证 →" : "继续练习 →", "next")}</div>`;
   }
-  return `<section class="box"><small>03 / ${h(l.source)}</small><h2>${h(l.concept)}</h2>${content}</section>`;
+  return `<section class="box"><small>${l.stage === "practice" ? "使用提示、回看讲义或查看解析后，本题不计独立通过" : h(l.source)}</small><h2>${l.stage === "practice" ? "试着自己做一遍" : h(l.concept)}</h2>${content}</section>`;
+}
+function draftId() {
+  return ["draft", c.id, c.lesson.started, c.lesson.key].join(":");
+}
+function draft() {
+  const form = new FormData($("#answer"));
+  return {
+    draft: form.getAll("answers"),
+    confidence: +form.get("confidence"),
+    key: c.lesson.key,
+  };
+}
+function attemptLabel(r) {
+  if (!r.verified) return "旧记录 · 未核验";
+  return (
+    [
+      r.repeat ? "重练" : r.promptSeen ? "已见题" : "",
+      r.hintUsed || r.helpLevel === 1 ? "提示" : "",
+      r.reviewed ? "回看讲义" : "",
+      r.answerSeen ? "已看答案或解析" : "",
+      r.confidence === 1 ? "猜测" : "",
+    ]
+      .filter(Boolean)
+      .join(" · ") || (r.helpLevel ? "借助帮助" : "首次作答")
+  );
 }
 function historyView() {
   return `<section class="box"><small>04 / 本机学习档案</small><h2>练习记录</h2><p>${c.first ? "从导入到首次打开讲义：" + Math.round((c.first - c.start) / 1000) + " 秒 · " : ""}共 ${c.history.length} 次提交</p>${
@@ -162,23 +233,35 @@ function historyView() {
       .reverse()
       .map(
         (r) =>
-          `<div class="part"><em>${new Date(r.at).toLocaleString()} · ${r.repeat ? "重练" : "首次作答"}</em><h3>${h(r.title)} · ${r.errors.length ? "需补习" : "正确"}</h3><p>${h(r.prompt)}</p>你的答案：${h(r.answers.join(" / "))}　参考：${h(r.correct.join(" / "))}${r.errors.map((x) => `<p>${h(x.help)}</p>`).join("")}</div>`,
+          `<div class="part"><em>${new Date(r.at).toLocaleString()} · ${attemptLabel(r)}</em><h3>${h(r.title)} · ${!r.verified ? "未核验" : r.errors.length ? "需补习" : "正确"}</h3><p>${h(r.prompt)}</p>${r.source ? `<em>${h(r.source.name)} · ${h(r.source.loc)} · ${r.valid ? '<a href="/library?id=' + c.id + "&file=" + r.source.file + "&part=" + (r.source.part || 0) + '">核对原文</a> · ' : "来源已变化或不在范围 · "}${r.confidence ? ["", "猜测", "不确定", "比较确定", "非常确定"][r.confidence] : "把握未记录"} · ${Math.round(r.elapsed / 1000)} 秒</em><br>` : ""}${r.firstAnswers ? "首次填写：" + h(r.firstAnswers.join(" / ")) + "<br>" : ""}你的答案：${h(r.answers.join(" / "))}　参考：${h(r.correct.join(" / "))}${r.errors.map((x) => `<p>${h(x.help)}</p>`).join("")}</div>`,
       )
       .join("") || "完成一道独立练习后，这里会保留答案和补习记录。"
   }</section>`;
 }
 async function action(action, params = {}, next = "learn") {
+  const previous = action === "answer" ? draftId() : null;
   c = await api("action", {
     course: c.id,
     version: c.version,
     action,
     ...params,
   });
+  if (previous) sessionStorage.removeItem(previous);
   show(next);
 }
 async function load(id) {
   c = id ? await api("course?id=" + id) : null;
-  show(!c ? "new" : !c.groups.length ? "scope" : c.lesson ? "learn" : "guide");
+  show(
+    !c
+      ? "new"
+      : c.practicing
+        ? "learn"
+        : !c.groups.length
+          ? "scope"
+          : c.lesson
+            ? "learn"
+            : "guide",
+  );
 }
 async function upload(data) {
   c = await api("upload", data);
@@ -186,6 +269,20 @@ async function upload(data) {
   show("scope");
 }
 document.onclick = (e) => {
+  const source = e.target.closest("summary[data-source],summary[data-hint]");
+  if (source && !source.parentElement.open) {
+    e.preventDefault();
+    const hint = source.hasAttribute("data-hint");
+    if (!busy)
+      background({
+        action: hint ? "topicHint" : "source",
+        id: +(hint ? source.dataset.hint : source.dataset.source),
+      }).then(
+        () => (source.parentElement.open = true),
+        () => {},
+      );
+    return;
+  }
   let b = e.target.closest("[data-act]");
   if (!b) return;
   let a = b.dataset.act,
@@ -206,14 +303,41 @@ document.onclick = (e) => {
           .forEach((x) => (x.checked = a === "all"));
         return count();
       }
-      if (["scope", "guide", "history", "learn"].includes(a)) {
+      if (a === "budget") {
+        $("#schedule [name=budget]").value = id;
+        return;
+      }
+      if (a === "startTask") return action("open", { id, restart: true });
+      if (a === "finish") {
+        const text = prompt("这次阅读和复述用了几分钟？请输入整数。");
+        if (text === null) return;
+        return action(
+          "finish",
+          { topic: b.dataset.id, minutes: Number(text) },
+          "plan",
+        );
+      }
+      if (["hint", "review", "solution"].includes(a))
+        return action(a, c.practicing ? draft() : {});
+      if (
+        ["scope", "guide", "history", "learn", "map", "plan", "radar"].includes(
+          a,
+        )
+      ) {
+        if (c.practicing)
+          return a === "learn" ? undefined : action("browse", draft(), a);
+        if (a === "learn" && c.lesson?.stage === "paused") return load(c.id);
+        if (["map", "plan", "radar"].includes(a) && !c.groups?.length)
+          throw Error("请先确认范围，再开始安排复习。");
         if ((a === "learn" && !c.lesson) || (a === "guide" && !c.groups.length))
           throw Error("请先确认范围，并在导读中选择学习内容。");
         return show(a);
       }
       if (
         a === "ai" &&
-        !confirm("将本段文字发至配置的模型服务，并替换本段讲义。保留历史记录。")
+        !confirm(
+          "将本段文字发至配置的模型服务生成补充讲解？评分仍使用本地规则。",
+        )
       )
         return;
       if (a === "overview") {
@@ -234,7 +358,27 @@ document.onsubmit = (e) => {
   e.preventDefault();
   let f = new FormData(e.target);
   run(() => {
+    if (e.target.matches(".prereq")) {
+      const required = f
+        .get("required")
+        .split(/[,，、\s]+/)
+        .filter(Boolean)
+        .map((n) => c.topics[Number(n) - 1]?.id);
+      return action(
+        "require",
+        { topic: e.target.dataset.topicId, required },
+        "map",
+      );
+    }
+    if (e.target.matches(".rename"))
+      return action(
+        "label",
+        { id: Number(e.target.dataset.id), name: f.get("title") },
+        "map",
+      );
     switch (e.target.id) {
+      case "schedule":
+        return action("plan", { config: planConfig(f) }, "plan");
       case "upload":
         return upload(f);
       case "scope":
@@ -242,7 +386,12 @@ document.onsubmit = (e) => {
       case "confirm":
         return action("confirm", { ids: f.getAll("ids").map(Number) }, "guide");
       case "answer":
-        return action("answer", { answers: f.getAll("answers") });
+        return action("answer", {
+          answers: f.getAll("answers"),
+          minutes: f.get("minutes") ? Number(f.get("minutes")) : undefined,
+          confidence: +f.get("confidence"),
+          key: c.lesson.key,
+        });
     }
   });
 };
@@ -250,7 +399,23 @@ function count() {
   $("#count").textContent =
     "已选 " + document.querySelectorAll("[name=ids]:checked").length + " 段";
 }
+document.oninput = (e) => {
+  if (e.target.closest("#answer"))
+    sessionStorage.setItem(draftId(), JSON.stringify(draft()));
+  if (e.target.id === "topicSearch") filterTopics();
+};
 document.onchange = (e) => {
+  if (e.target.closest("#answer"))
+    return background({ action: "draft", ...draft() });
+  if (e.target.dataset.rank)
+    return run(() =>
+      action(
+        "rank",
+        { topic: e.target.dataset.rank, rank: e.target.value },
+        "map",
+      ),
+    );
+  if (["ability", "tier"].includes(e.target.id)) return filterTopics();
   if (e.target.id === "switch") run(() => load(e.target.value));
   if (e.target.name === "ids") count();
   if (e.target.id === "files") {

@@ -1,0 +1,211 @@
+const fmtDay = (ms) =>
+  new Date(ms).toLocaleDateString("zh-CN", {
+    month: "long",
+    day: "numeric",
+    weekday: "short",
+  });
+const fmtTime = (ms) => new Date(ms).toTimeString().slice(0, 5);
+const when = (ms) => fmtDay(ms) + " " + fmtTime(ms);
+const inputDate = (ms) =>
+  new Date(ms - new Date(ms).getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 16);
+const timeInput = (m) =>
+  String(Math.floor(m / 60)).padStart(2, "0") +
+  ":" +
+  String(m % 60).padStart(2, "0");
+const asMinutes = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+function stats() {
+  const ts = c.topics;
+  return {
+    all: ts.length,
+    done: ts.filter((t) => t.passed).length,
+    due: ts.filter((t) => t.due && t.due <= Date.now()).length,
+  };
+}
+function shortcuts() {
+  const { all, done, due } = stats();
+  return `<section class="destinations">
+    <button data-act="map"><span>考点地图</span><b>${all} 个考点</b><em>按资料来源和能力查找 →</em></button>
+    <button data-act="plan"><span>突击计划</span><b>${c.plan ? c.plan.used + " 分钟已安排" : "还剩多少时间？"}</b><em>${c.exam ? "调整预算与考试时间" : "按考试时间安排任务"} →</em></button>
+    <button data-act="radar"><span>盲区复习</span><b>${due} 项待练</b><em>${done} 个考点曾独立答对 →</em></button>
+  </section>`;
+}
+function nextTask() {
+  if (c.exam?.exam <= Date.now()) return null;
+  return c.plan?.tasks.find((x) => !x.rest && x.ready <= Date.now());
+}
+function starter(t, name = "开始学习") {
+  return btn(name, "startTask", t.page);
+}
+function rankBadge(t) {
+  return `<span class="tier tier-${t.rank}">${t.rank}</span>`;
+}
+function paperView() {
+  if (!c.papers?.length) return "";
+  return `<details class="paper-list"><summary>试卷分析 · ${c.papers.length} 套</summary>
+  <p>只汇总已纳入、可核验的段落。综合题有总分时只计一次，未知分值不参与合计。</p>
+  ${c.papers
+    .map(
+      (
+        paper,
+      ) => `<article><h3>${h(paper.name)} · ${paper.year || "年份待核对"}</h3>
+    <em>已识别 ${paper.knownPoints} 分 · ${paper.unknownPoints} 题分值未知</em>
+    ${paper.questions
+      .map(
+        (
+          q,
+        ) => `<details><summary>${h(q.section || "")} ${q.number ? "第 " + h(q.number) + " 题" : "题号待核对"} · ${h(q.type || "题型待核对")} · ${q.points === null ? "分值待核对" : q.points + " 分"}</summary>
+    <p>${h(q.stem)}</p>${q.children.map((s) => "<p>（" + h(s.number) + "）" + h(s.stem) + (s.points === null ? "" : " · " + s.points + " 分") + "</p>").join("")}
+    ${q.refs.map((r) => ref(c.pages[r.page])).join("")}</details>`,
+      )
+      .join("")}</article>`,
+    )
+    .join("")}</details>`;
+}
+function mapView() {
+  const ts = c.topics;
+  const numbers = new Map(ts.map((t, i) => [t.id, i + 1]));
+  return `<div class="box study"><small>从资料到考点</small><h2>考点地图</h2>
+    <p>仅统计范围内的材料。优先级依据原文强调、来源种类和练习线索，出现次数不代表命题概率。</p>
+    ${paperView()}
+    <div class="filterbar"><input type="search" id="topicSearch" aria-label="搜索考点" placeholder="搜索考点或资料名">
+    <select id="ability" aria-label="能力筛选"><option value="">全部能力</option>${["记忆", "理解", "计算", "应用", "综合"].map((a) => "<option>" + a + "</option>").join("")}</select>
+    <select id="tier" aria-label="按优先级筛选"><option value="">全部优先级</option>${[..."SABC"].map((a) => "<option>" + a + "</option>").join("")}</select></div>
+    <div id="topicCount" role="status">共 ${ts.length} 个考点</div>
+    ${ts
+      .map(
+        (t, i) => `<section class="part topic" data-topic="${i}">
+      <div class="row"><h3>${rankBadge(t)}${h(t.name)} <em> #${i + 1}</em></h3>${starter(t, t.canPractice ? "学习与练习" : "阅读材料")}</div>
+      <p>${h(t.reason)} · ${t.abilities.join(" / ")} · ${t.minutes} 分钟</p>
+      <div class="tags">${t.roles.map((x) => "<span>" + h(x) + "</span>").join("")}<span>${t.totalPapers ? "试卷 " + t.papers + " 套 / 共 " + t.totalPapers + " 套" : "暂无试卷证据"}</span><span>${t.state}</span></div>
+      ${t.needed.length ? '<p class="muted">必要前置 · ' + t.needed.map((k) => h(ts[numbers.get(k) - 1].name)).join("、") + "</p>" : ""}
+      ${t.missing ? '<p class="warn">一个前置已离开当前范围，请重新设置。</p>' : ""}
+      <details><summary>核对 ${t.refs.length} 处来源与分级</summary>
+        <div class="row"><label>调整优先级 <select data-rank="${t.id}"><option value="">自动 · ${t.auto}</option>${[..."SABC"].map((a) => `<option ${a === t.rank && t.reason.startsWith("手动") ? "selected" : ""}>${a}</option>`).join("")}</select></label></div>
+        <form class="row prereq" data-topic-id="${t.id}"><label>必要前置编号 · ${t.manual ? "手动" : "自动建议"}<input name="required" value="${t.needed.map((k) => numbers.get(k)).join(",")}" placeholder="多个用逗号分隔，留空移除"></label><button class="ghost">更新前置</button></form>
+        <p>按方法或章内标题归组。给不同资料填入相同名称可归到一起，留空恢复自动归类。</p>
+        ${t.refs
+          .map(
+            (r) => `<div class="source"><em>${r.role}</em> ${ref(c.pages[r.id])}
+          <form class="row rename" data-id="${r.id}"><input name="title" maxlength="48" placeholder="手动设置考点名" value="${h(c.pages[r.id].label)}"><button class="ghost">保存归类</button></form></div>`,
+          )
+          .join("")}
+      </details></section>`,
+      )
+      .join("")}
+    </div>`;
+}
+function filterTopics() {
+  const q = $("#topicSearch").value.trim().toLowerCase(),
+    ability = $("#ability").value,
+    rank = $("#tier").value;
+  let count = 0;
+  for (const row of document.querySelectorAll("[data-topic]")) {
+    const t = c.topics[row.dataset.topic];
+    row.hidden = !!(
+      (rank && rank !== t.rank) ||
+      (ability && !t.abilities.includes(ability)) ||
+      (q &&
+        ![t.name, ...t.refs.map((r) => c.pages[r.id].name)].some((x) =>
+          x.toLowerCase().includes(q),
+        ))
+    );
+    if (!row.hidden) count++;
+  }
+  $("#topicCount").textContent = count
+    ? "共 " + count + " 个考点"
+    : "没有匹配的考点，请调整筛选条件。";
+}
+function taskRow(t) {
+  if (t.rest)
+    return `<li class="break"><time>${fmtTime(t.start)}</time>休息与机动 · ${t.minutes} 分钟</li>`;
+  return `<li class="task"><time>${fmtTime(t.start)}<br><em>${fmtTime(t.end)}</em></time>
+    <div><h3>${rankBadge(t)}${h(t.title)}</h3>
+    <p>${h(t.reason)}</p><em>${t.minutes} 分钟 · ${t.finish}</em></div>
+    <div>${t.review ? (t.ready > Date.now() ? "<em>" + when(t.ready) + " 后复测</em>" : btn("换题复测", "train", t.page)) : starter(t)}
+    ${t.canPractice ? "" : btn("已复述", "finish", t.topic, "link")}</div></li>`;
+}
+function planView() {
+  const settings = c.exam || {
+    exam: Date.now() + 3 * 86400000,
+    goal: 75,
+    daily: 300,
+    budget: 240,
+    start: 480,
+    end: 1380,
+  };
+  const plan = c.plan,
+    days = Map.groupBy(plan?.tasks || [], (t) => fmtDay(t.start));
+  return `<section class="box study"><div class="row"><div><small>按可用时间安排</small><h2>突击计划</h2></div>
+    ${plan ? `<em>第 ${plan.version} 版 · ${when(plan.created)} 更新</em>` : ""}</div>
+    ${settings.exam <= Date.now() ? '<p class="warn">考试时间已过。下方为上次计划，请更新考试时间后重排。</p>' : plan?.tasks.some((t) => t.end < Date.now() && !t.rest) ? '<p class="warn">有未完成任务已过预定时间。请确认剩余分钟后重排。</p>' : ""}
+    <form id="schedule"><div class="fields">
+      <label>考试时间<input required type="datetime-local" name="exam" value="${inputDate(settings.exam)}"></label>
+      <label>目标分（百分制）<input type="number" required min="1" max="100" name="goal" value="${settings.goal}"></label>
+      <label>剩余总分钟<input type="number" required min="0" max="100000" name="budget" value="${settings.budget}"></label>
+      <label>本课每日上限（分钟）<input type="number" required min="1" max="1440" name="daily" value="${settings.daily}"></label>
+      <label>全课程每日共享上限（分钟）<input type="number" min="1" max="1440" name="sharedDaily" placeholder="留空不限制" value="${c.sharedDaily ?? ""}"></label>
+      <label>每天可用时段 · 开始<input type="time" required name="start" value="${timeInput(settings.start)}"></label>
+      <label>结束<input type="time" required name="end" value="${timeInput(settings.end)}"></label>
+    </div>
+    <div class="row"><div class="tools">${[90, 240, 900].map((n) => btn(n === 900 ? "15 小时" : n + " 分钟", "budget", n, "ghost")).join("")}</div><button>${plan ? "按剩余时间重排" : "生成复习路线"} →</button></div></form>
+    <p class="muted">共享上限对本机所有课程生效，保存后优先排较早考试的课程。已用时间和休息都占用当日额度。练习按打开题目至提交的时间向上取整到分钟，离开过页面时可手动填写。</p>
+  </section>
+  ${
+    !plan
+      ? ""
+      : `<section class="hero summary"><div><small>${when(settings.exam)} 考试 · 目标 ${settings.goal} 分</small>
+    <h2>已安排 ${plan.used} / ${settings.budget} 分钟</h2>
+    <div class="meter"><span style="width:${(100 * plan.used) / Math.max(1, settings.budget)}%"></span></div>
+    <p>${plan.tasks.filter((x) => !x.rest).length} 项任务 · ${plan.deferred.length} 项延期 · 余量 ${plan.remaining} 分钟</p></div>
+    ${btn("查看考点", "map", "", "ghost")}</section>
+    ${plan.tasks.length ? "" : `<div class="box">${settings.exam <= Date.now() ? "考试时间已过，请调整日期。" : !settings.budget ? "可用时间为零，已保留完成记录。" : plan.deferred.length ? "当前时段放不下完整任务，请调整预算或可用时段。" : "本轮任务已完成。可到盲区复习查看后续安排。"}</div>`}
+    ${[...days].map(([day, tasks]) => `<section class="box study"><div class="row"><h3>${day}</h3><b>${tasks.reduce((s, x) => s + x.minutes, 0)} 分钟</b></div><ol class="timeline">${tasks.map(taskRow).join("")}</ol></section>`).join("")}
+    ${plan.deferred.length ? `<section class="box study"><h3>延期与风险</h3>${plan.deferred.map((t) => `<div class="part">${rankBadge(t)}<b>${h(t.title)}</b><p>${t.why}。${t.review ? "可能无法验证之前的薄弱点。" : "该考点本轮可能未覆盖。"}</p></div>`).join("")}</section>` : ""}
+    ${c.completed.length ? `<section class="box study"><h3>已完成 · ${c.completed.length} 项</h3>${c.completed.map((d) => `<p>${h(d.title)} · ${d.minutes} 分钟 · ${when(d.at)}</p>`).join("")}</section>` : ""}`
+  }`;
+}
+function radarView() {
+  const ts = c.topics,
+    all = ts.reduce((n, t) => n + t.independent, 0),
+    passed = ts.reduce((n, t) => n + t.passed, 0);
+  const due = ts.filter((t) => t.due && t.due <= Date.now()),
+    waiting = ts.filter((t) => t.due && t.due > Date.now());
+  function group(title, items) {
+    return `<section class="box study"><h3>${title} · ${items.length}</h3>
+      ${
+        items
+          .map(
+            (
+              t,
+            ) => `<div class="part"><div class="row"><b>${h(t.name)} · ${t.state}</b>
+      ${t.due > Date.now() ? "" : t.canPractice ? btn("换题练习", "train", t.page) : starter(t)}</div>
+      <p>${h(t.reminder || "间隔复测已通过，后续可继续抽查。")}</p>
+      <em>${t.independent ? "独立答对 " + t.passed + " / " + t.independent : "尚无独立作答"} · 总作答 ${t.attempts} · 高自信答错 ${t.highErrors} 次${t.due && t.due > Date.now() ? " · " + when(t.due) + " 到期" : ""}</em>
+      ${t.hint ? `<details><summary data-hint="${t.page}">补一下基础</summary><p>${h(t.hint)}</p>${starter(t, "回到讲义")}</details>` : ""}</div>`,
+          )
+          .join("") || "<p>当前没有此类记录。</p>"
+      }</section>`;
+  }
+  return `<section class="hero summary"><div><small>基于已核验的作答</small><h2>${due.length} 项需要再练</h2>
+    <p>${all ? "首次无帮助答对 " + passed + " / " + all + " 题" : "尚无独立作答记录"} · ${ts.filter((t) => !t.attempts).length} 个考点未验证</p>
+    <p>提示后答对 ${ts.reduce((n, t) => n + t.hinted, 0)} 次 · 看答案或解析后答对 ${ts.reduce((n, t) => n + t.explained, 0)} 次</p>
+    ${due.length ? btn("开始复习 →", "train", due[0].page) : btn("去考点地图", "map")}</div></section>
+    <p>答错、猜对或借助提示后答对，先用另一题核对。独立答对后间隔 24 小时再测。题库轮完的重练不计为首次通过。</p>
+    ${group("优先复习", due)}${group("等待复测", waiting)}${group(
+      "已通过间隔复测",
+      ts.filter((t) => t.state === "已复测"),
+    )}`;
+}
+function planConfig(f) {
+  return {
+    exam: new Date(f.get("exam")).getTime(),
+    budget: +f.get("budget"),
+    goal: +f.get("goal"),
+    daily: +f.get("daily"),
+    sharedDaily: f.get("sharedDaily") ? +f.get("sharedDaily") : null,
+    start: asMinutes(f.get("start")),
+    end: asMinutes(f.get("end")),
+  };
+}

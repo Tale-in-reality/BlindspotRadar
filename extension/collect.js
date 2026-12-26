@@ -2,7 +2,7 @@ async function visibleMaterial(platform) {
   const sel =
     platform === "学习通"
       ? ".mark_item,.questionLi,.question-item,.TiMu,.mark_question"
-      : ".exercise-item,.problem-item,.question-item,.paper-question,.slide-content";
+      : ".exercise-item,.problem-item,.question-item,.paper-question";
   // Match explicit labels, not free-standing numbers or words such as “学号字段”.
   const identityKey = "(?:姓名|学号|账号|帐号|用户名|用户ID|登录名|工号|手机号|手机|电话|邮箱|email|student[ _-]?id|user[ _-]?id|username|login)";
   const secretKey = "(?:cookie|session(?:id)?|token|ticket|signature|authorization|password|passwd)";
@@ -262,7 +262,17 @@ async function visibleMaterial(platform) {
       bodyMixed = bodyMixed || cleaned.mixed;
     }
     if (roots.length) {
-      imageEls = roots.flatMap((r) => [...r.querySelectorAll("img,canvas")]);
+      // A text selection can cover the complete question while stopping
+      // immediately before its figure. For partial text respect the exact range.
+      imageEls = roots.flatMap((r) => {
+        const out = [];
+        extractNode(r, out, true);
+        const whole = sanitizeBody(out.join("")).text.trim();
+        const complete = roots.length === 1 && !!whole && whole === text.trim();
+        return [...r.querySelectorAll("img,canvas")].filter(
+          (el) => !excludedEl(el,true) && (complete || selRange.intersectsNode(el)),
+        );
+      });
     } else if (selRange) {
       imageEls = [...document.querySelectorAll("img,canvas")].filter((el) => {
         if (excludedEl(el, true)) return false;
@@ -290,6 +300,12 @@ async function visibleMaterial(platform) {
   } else {
     blocked = "未识别到可见题块，请手动选中正文后重试或使用截图/打印 PDF";
   }
+  // Only link images when one visible block corresponds to one question.
+  const groups = roots.map(() => ({ pictures: [], missing: [] }));
+  let canLink =
+    groups.length > 0 &&
+    groups.length === text.split(/\n{2,}/).filter((s) => s.trim()).length &&
+    (!selectionMode || roots.length === 1);
   const images = [];
   const missingItems = [];
   let totalChars = 0;
@@ -298,15 +314,21 @@ async function visibleMaterial(platform) {
   for (const el of candidates) {
     if (seen.has(el)) continue;
     seen.add(el);
+    const owner = groups[roots.findIndex((root) => root.contains(el))];
+    if (!owner) canLink = false;
+    const missing = (message) => {
+      owner?.missing.push(missingItems.length);
+      missingItems.push(message);
+    };
     if (el.tagName === "IMG" && !el.complete) {
-      missingItems.push("图片未加载完成，可能为懒加载");
+      missing("图片未加载完成，可能为懒加载");
       continue;
     }
     const w = el.naturalWidth || el.width,
       h = el.naturalHeight || el.height;
     if (w < 80 || h < 40) continue;
     if (images.length >= 50) {
-      missingItems.push("超过 50 张图片上限，后续图片未采集");
+      missing("超过 50 张图片上限，后续图片未采集");
       break;
     }
     try {
@@ -317,13 +339,14 @@ async function visibleMaterial(platform) {
       c.getContext("2d").drawImage(el, 0, 0, c.width, c.height);
       const pic = c.toDataURL("image/png");
       if (pic.length > 8e6 || totalChars + pic.length > 18e6) {
-        missingItems.push("图片超过采集体积上限，已跳过");
+        missing("图片超过采集体积上限，已跳过");
         continue;
       }
       totalChars += pic.length;
+      owner?.pictures.push(images.length);
       images.push(pic);
     } catch {
-      missingItems.push("图片无法读取（可能跨域或受保护）");
+      missing("图片无法读取（可能跨域或受保护）");
     }
   }
   if (selectionMode && !images.length && !roots.length) {
@@ -347,6 +370,10 @@ async function visibleMaterial(platform) {
     missing: missingItems.length,
     missingItems,
     selected: selectionMode,
+    layout:
+      canLink && !privacyReview
+        ? { schema: 1, partial: selectionMode, groups }
+        : null,
     privacyRemoved,
     privacyReview,
     blocked,

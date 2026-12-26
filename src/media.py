@@ -117,6 +117,61 @@ def office(file,ext,folder):
                 dest.write_bytes(z.read(n));media.append(dest.name)
         return dict(tables=tables,media=media,slideCount=len(names))
 
+def split_pdf(doc, config):
+    import base64
+    import pymupdf as pdf
+    rows,cols=config['rows'],config['cols']
+    first,last=config['first'],config['last']
+    if not (1<=rows<=8 and 1<=cols<=8 and 1<=first<=last<=len(doc) and
+            (last-first+1)*rows*cols<=240):
+        raise ValueError('请确认页码和行列，单次最多处理 240 格')
+    selected=config.get('keep')
+    results=[]
+    for page_no in range(first,last+1):
+        page=doc[page_no-1]
+        im=pdf_image(page)
+        display=page.rect
+        derotate=page.derotation_matrix
+        if page.rotation:
+            # Work on the open, unsaved document only. Reading rotated text can
+            # change the page transform between successive get_text calls.
+            page.set_rotation(0)
+        for n in range(rows*cols):
+            row,col=divmod(n,cols) if config['order']=='row' else (n%rows,n//rows)
+            cell=row*cols+col+1
+            key=f'{page_no}-{cell}'
+            if selected is not None and key not in selected:
+                continue
+            box=[col/cols,row/rows,(col+1)/cols,(row+1)/rows]
+            rect=[round(t*s) for t,s in zip(box,[im.width,im.height]*2)]
+            loc=f'原页 {page_no} · 第 {cell} 格'
+            try:
+                part=im.crop(rect)
+                # The preview is rendered in display orientation. Native text coordinates
+                # are unrotated, so transform the display rectangle back to PDF space.
+                clip=pdf.Rect(*[v*s for v,s in zip(box,[display.width,display.height]*2)])
+                text=page.get_text(clip=clip*derotate,sort=True).strip()
+                blank=not text and part.convert('L').getextrema()[0]>=250
+                data=dict(page=page_no,cell=cell,box=box,blank=blank)
+                if selected is None:
+                    part.thumbnail((184,132))
+                    thumb=io.BytesIO()
+                    part.save(thumb,format='PNG')
+                    data.update(thumb=base64.b64encode(thumb.getvalue()).decode('ascii'))
+                else:
+                    loc=f'幻灯片 {len(results)+1} · '+loc
+                    if not blank and (not text or '\ufffd' in text):
+                        found=scan(part,loc)
+                        found.pop('boxes',None)
+                        data.update(found)
+                        if not data['text']:data['text']=text
+                    else:
+                        data.update(loc=loc,text=text)
+                results.append(data)
+            except Exception as e:
+                return dict(error=loc+' 处理失败，请调整范围或重试。'+str(e)[:80])
+    return dict(results=results)
+
 def run(file,ext,mode,folder,idx=1):
     if mode=='office':return office(file,ext,folder)
     if mode=='unzip':
@@ -141,6 +196,7 @@ def run(file,ext,mode,folder,idx=1):
     import pymupdf as pdf
     with pdf.open(file,filetype='pdf') as doc:
         if doc.needs_pass or len(doc)>1200:raise ValueError('文档加密或页数超限')
+        if mode=='layout':return split_pdf(doc,idx)
         if mode=='render':
             pdf_image(doc[idx-1]).save(folder/f'{idx}.png')
             return dict(count=len(doc))
@@ -168,5 +224,6 @@ if __name__=='__main__':
     if m=='validate':
         print(json.dumps(validate_manifest(Path(f)),ensure_ascii=False))
         sys.exit(0)
-    print(json.dumps(run(Path(f),ext,m,Path(d),int(rest[0]) if rest else 1),ensure_ascii=False))
+    idx=json.loads(rest[0]) if m=='layout' else int(rest[0]) if rest else 1
+    print(json.dumps(run(Path(f),ext,m,Path(d),idx),ensure_ascii=False))
 

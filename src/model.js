@@ -1,3 +1,4 @@
+import { local } from "./learn.js";
 const string = { type: "string" };
 const object = (properties) => ({
   type: "object",
@@ -11,13 +12,10 @@ const array = (items, minItems, maxItems) => ({
   minItems,
   maxItems,
 });
-const item = object({ prompt: string, answer: string, solution: string });
 const lesson = object({
   concept: string,
   intro: string,
   points: array(string, 2, 4),
-  example: item,
-  questions: array(item, 3, 3),
 });
 const overview = object({
   orientation: string,
@@ -72,43 +70,23 @@ const ok = (s) => typeof s === "string" && s.trim() && s.length <= 5000;
 const many = (a) => Array.isArray(a) && a.length && a.every(ok);
 export async function aiLesson(p) {
   const l = await ask(
-    "concept为知识卡标题；intro用生活类比解释新概念；points给出前置知识、具体方法和常见陷阱。example是完整示范题，questions是3道同类但不同条件的新题。每题prompt独立完整写明条件、单位和输入要求，不泄露答案。仅限单一数字或唯一原文术语，answer只写答案不带单位。solution写两步推导和自检方法。优先整数结果，核对每次计算。",
+    "concept为知识卡标题，intro用生活类比帮助初学者理解，points解释术语、适用条件与常见陷阱。沿用原文符号。不出题、不生成标准答案或例题数值。",
     p.text,
     lesson,
   );
-  if (
-    !ok(l.concept) ||
-    !ok(l.intro) ||
-    !many(l.points) ||
-    !Array.isArray(l.questions) ||
-    l.questions.length < 3
-  )
-    throw Error("内容不完整");
-  const seen = new Set();
-  function convert(q) {
-    if (
-      !ok(q?.prompt) ||
-      !ok(q.answer) ||
-      q.answer.length > 200 ||
-      !ok(q.solution) ||
-      seen.has(q.prompt)
-    )
-      throw Error("请重新生成题目");
-    seen.add(q.prompt);
-    return {
-      prompt: q.prompt,
-      fields: ["答案（数字不写单位，术语按原文）"],
-      answers: [q.answer],
-      steps: [q.solution],
-    };
-  }
+  if (!ok(l.concept) || !ok(l.intro) || !many(l.points))
+    throw Error("讲解内容不完整");
+  // A model can annotate the lesson, never define a scoring key.
+  const base = local(p);
   return {
-    concept: l.concept,
-    intro: l.intro,
-    points: l.points,
-    example: convert(l.example),
-    questions: l.questions.map(convert),
-    source: "AI 精讲 · 参考答案需核对，仅作学习反馈",
+    ...(base || {
+      concept: l.concept,
+      intro: "本段只供阅读，暂无可核验的练习。",
+      points: [],
+      questions: [],
+    }),
+    explanation: { title: l.concept, intro: l.intro, points: l.points },
+    source: base?.source || "原文阅读",
   };
 }
 export async function aiOverview(course) {

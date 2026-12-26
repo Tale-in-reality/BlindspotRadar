@@ -46,6 +46,12 @@
     max-width: 110px;
     margin: 3px;
   }
+  #layoutPreview {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 240px;
+    overflow-y: auto;
+  }
   #status {
     margin-top: 8px;
     color: #995320;
@@ -75,10 +81,18 @@
   id="draft"
   placeholder="预览当前可见题干，可删除无关个人信息后再发送"
 ></textarea>
+<section id="layoutBox" hidden>
+  <label><input type="checkbox" id="withLayout" />保留逐题配图关系</label>
+  <div id="layoutPreview"></div>
+</section>
+<p id="layoutNotice" hidden>
+  正文已编辑，仅保留普通采集包。请重新核对图文对应关系。
+</p>
 <div id="pics"></div>
 <p id="privacy" hidden></p>
 <label id="privacyConfirm" hidden
-  ><input type="checkbox" id="privacyOk" /> 我已人工核对内容，确认不含个人信息或凭据</label
+  ><input type="checkbox" id="privacyOk" />
+  我已人工核对内容，确认不含个人信息或凭据</label
 >
 <div>
   <button id="send" disabled>直送到资料中心</button>

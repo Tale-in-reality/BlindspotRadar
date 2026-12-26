@@ -1,0 +1,441 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import fs from "node:fs";
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+import { createServer } from "node:net";
+import { local } from "../src/learn.js";
+fs.mkdirSync("work", { recursive: true });
+const dir = fs.mkdtempSync("work/phase2-");
+const socket = createServer().listen(0, "127.0.0.1");
+await once(socket, "listening");
+const port = socket.address().port,
+  base = "http://127.0.0.1:" + port;
+await new Promise((done) => socket.close(done));
+let server, browser;
+async function start() {
+  server = spawn(process.execPath, ["src/server.js"], {
+    windowsHide: true,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      STUDY_DATA: dir,
+      AI_ENDPOINT: "",
+      AI_MODEL: "",
+    },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  await once(server.stdout, "data");
+}
+async function stop() {
+  if (server && server.exitCode === null) {
+    const end = once(server, "exit");
+    server.kill();
+    await end;
+  }
+}
+const file = (name, text) => ({
+  name,
+  mimeType: "text/plain",
+  buffer: Buffer.from(text),
+});
+const text = "第2章 重点：LL(1) 预测分析表。根据 FIRST 和 FOLLOW 选择产生式。";
+const docs = [
+  file("配套课件.txt", text),
+  file("作业.txt", "第2章 构造 LL(1) 预测分析表。文法为 S → A b, A → a | ε。"),
+  file("教材.txt", "第2章 LL(1) 分析表的每一列对应输入符号。"),
+  file("真题甲.txt", "第2章 根据给定文法构造 LL(1) 预测分析表。"),
+  file(
+    "补充讲义.txt",
+    "第1章 求 FIRST 与 FOLLOW 集，先分析空串。\n第3章 NFA 转 DFA 需要子集构造。\n第4章 Cache 直接映射与块内偏移。\n第5章 栈操作：入栈和出栈。\n第6章 串联电阻的总电流。\n第7章 需求价格弹性。",
+  ),
+];
+try {
+  await start();
+  browser = await chromium.launch({ channel: "msedge" });
+  const p = await browser.newPage({ viewport: { width: 1320, height: 940 } });
+  const errors = [];
+  p.on("pageerror", (e) => errors.push(e.message));
+  p.on("dialog", async (d) => {
+    errors.push(d.message());
+    await d.dismiss();
+  });
+  p.setDefaultTimeout(10000);
+  const click = (name) =>
+    p.getByRole("button", { name, exact: true }).first().click();
+  const see = (s) => p.getByText(s, { exact: false }).first().waitFor();
+  const shot = (name) => p.screenshot({ path: "work/study-" + name + ".png" });
+  const fits = async () =>
+    assert(
+      await p.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+  await p.goto(base + "/library");
+  await p.fill("#course", "编译原理 · 期末复习");
+  await p.fill("#range", "第1～7章");
+  await p.setInputFiles("#files", docs);
+  await p.click("#upload");
+  await p
+    .locator("#catalog button")
+    .nth(docs.length - 1)
+    .waitFor();
+  const id = new URL(p.url()).searchParams.get("id");
+  const read = async () =>
+    await (await fetch(base + "/api/course?id=" + id)).json();
+  await p.check("#holdBatch");
+  await p.fill("#bundle", "预留组");
+  await p.setInputFiles("#files", [
+    file(
+      "盲测卷.txt",
+      "第2章 PAPER_CANARY\n" +
+        local({ text: "Cache 直接映射" }).questions[0].prompt,
+    ),
+    file("配套答案.txt", "第2章 ANSWER_CANARY"),
+  ]);
+  await p.click("#upload");
+  await p.locator("#catalog button").nth(6).waitFor();
+  await p.waitForFunction(() => document.body.style.cursor === "");
+  assert.doesNotMatch(
+    JSON.stringify(await read()),
+    /PAPER_CANARY|ANSWER_CANARY/,
+  );
+  await p.click("#home");
+  await click("确认范围，生成导读 →");
+  await see("开始第一节");
+  await shot("guide");
+  await click("考点地图");
+  await see("试卷 1 套 / 共 1 套");
+  await p.fill("#topicSearch", "LL(1)");
+  await see("共 1 个考点");
+  await p.locator(".topic:visible summary").first().click();
+  assert.equal(await p.locator(".topic:visible .source").count(), 4);
+  await shot("map");
+  await click("突击计划");
+  await p.fill("input[name=start]", "00:00");
+  await p.fill("input[name=end]", "23:59");
+  await click("生成复习路线 →");
+  await see("240 分钟");
+  await p.locator(".timeline").first().waitFor();
+  let data = await read();
+  assert(data.plan.used > 90 && data.plan.used <= 240);
+  const firstVersion = data.version;
+  const llrow = p.locator(".task").filter({ hasText: "LL(1)" });
+  await llrow.locator("button").first().click();
+  await see("例题拆解");
+  await click("独立做一道新题 →");
+  await see("填写预测分析表");
+  const compact = await read();
+  assert(compact.practicing);
+  assert.doesNotMatch(
+    JSON.stringify(compact),
+    /answers|example|steps|correct|PAPER_CANARY|ANSWER_CANARY/,
+  );
+  await p.locator("[name=answers]").first().fill("cA");
+  await click("看不懂题 · 第一步");
+  await see("先圈出");
+  await click("回看讲义");
+  await click("回到原题 →");
+  await p.locator("#answer").waitFor();
+  assert.equal(await p.locator("[name=answers]").first().inputValue(), "cA");
+  await p.reload();
+  await p.locator("#answer").waitFor();
+  assert.equal(await p.locator("[name=answers]").first().inputValue(), "cA");
+  const answer = async (vals, confidence) => {
+    for (let i = 0; i < vals.length; i++)
+      await p.locator("[name=answers]").nth(i).fill(vals[i]);
+    await p.selectOption("[name=confidence]", confidence);
+    await click("提交答案 →");
+  };
+  await answer(["cA", "d", "d", "×"], "4");
+  await see("需要补习");
+  data = await read();
+  assert.equal(data.history[0].helpLevel, 2);
+  assert.equal(data.completed[0].minutes, 1);
+  assert.equal(data.exam.budget, 239);
+  assert.equal(data.history[0].independent, false);
+  assert.equal(data.completed.length, 1);
+  await click("盲区复习");
+  await see("高自信答错");
+  await shot("radar");
+  await click("开始复习 →");
+  await see("填写预测分析表");
+  await stop();
+  await start();
+  await p.reload();
+  await see("填写预测分析表");
+  await answer(["Ae", "g", "ε", "Ae"], "3");
+  await see("本题答对");
+  await click("突击计划");
+  await click("90 分钟");
+  await click("按剩余时间重排 →");
+  await see("/ 90 分钟");
+  data = await read();
+  assert.equal(data.completed.length, 2);
+  assert(data.plan.deferred.length > 0);
+  assert(data.plan.used <= 90);
+  assert.equal(data.topics.find((t) => t.method === "ll").state, "待复测");
+  const stale = await fetch(base + "/api/action", {
+    method: "POST",
+    body: JSON.stringify({
+      course: id,
+      version: firstVersion,
+      action: "scope",
+      scope: "第2章",
+    }),
+  });
+  assert.equal(stale.status, 400);
+  await shot("plan");
+  await fits();
+  await p.setViewportSize({ width: 390, height: 844 });
+  for (const tab of ["突击计划", "考点地图", "盲区复习", "课程导读"]) {
+    await click(tab);
+    await fits();
+  }
+  await shot("mobile");
+  await click("考点地图");
+  await p
+    .locator(".topic")
+    .filter({ hasText: "Cache" })
+    .locator("button")
+    .first()
+    .click();
+  await click("独立做一道新题 →");
+  await p.locator("#answer").waitFor();
+  assert.match((await read()).lesson.question.prompt, /主存 32 MB/);
+  await p.setViewportSize({ width: 1280, height: 900 });
+  const cache = local({ text: "Cache 直接映射" }).questions;
+  const begin = async (source) => {
+    await click("＋ 新建课程");
+    await p.setInputFiles("#files", [
+      file("合成课件.txt", "第3章 Cache 直接映射，计算主存地址划分。" + source),
+    ]);
+    await click("解析课程资料 →");
+    await click("确认范围，生成导读 →");
+    await click("开始第一节 →");
+    await see("例题拆解");
+  };
+  const latest = async () => {
+    const { courses } = await (await fetch(base + "/api/list")).json();
+    return (await fetch(base + "/api/course?id=" + courses[0].id)).json();
+  };
+  await begin("\n原题：" + cache[0].prompt + "\n原题答案：12/10/5");
+  await p.locator("summary").filter({ hasText: "查阅原文" }).click();
+  await see("原题答案：12/10/5");
+  await click("独立做一道新题 →");
+  await p.locator("#answer").waitFor();
+  await see("主存 128 MB");
+  await stop();
+  await start();
+  await p.reload();
+  await p.locator("#answer").waitFor();
+  await answer(cache[0].answers, "4");
+  await see("本题答对");
+  const exposed = await latest();
+  await begin("");
+  await click("独立做一道新题 →");
+  await p.locator("[name=answers]").first().fill("13");
+  await p.reload();
+  await p.locator("#answer").waitFor();
+  assert.equal(await p.locator("[name=answers]").first().inputValue(), "13");
+  await click("考点地图");
+  await click("速成课堂");
+  await p.locator("#answer").waitFor();
+  const resumed = await latest();
+  assert.deepEqual(
+    [exposed.topics[0].passed, resumed.lesson.helpLevel],
+    [0, 0],
+  );
+  assert(exposed.history[0].answerSeen);
+  assert.equal(await p.locator("[name=answers]").first().inputValue(), "13");
+  await p.locator("[name=answers]").nth(1).fill("10");
+  await p.selectOption("[name=confidence]", "3");
+  await p.reload();
+  await p.locator("#answer").waitFor();
+  assert.equal(await p.locator("[name=answers]").nth(1).inputValue(), "10");
+  assert.equal(await p.inputValue("[name=confidence]"), "3");
+  await answer(cache[0].answers, "4");
+  await see("本题答对");
+  const clean = await latest();
+  assert.equal(clean.topics[0].passed, 1);
+  assert.equal(clean.history[0].firstAnswers[0], "13");
+  assert.equal(clean.history[0].answers[0], "12");
+  await click("继续练习 →");
+  await click("看不懂题 · 第一步");
+  await see("先统一成字节");
+  await answer(cache[1].answers, "3");
+  await see("本题答对");
+  await click("继续练习 →");
+  await click("查看本题解析");
+  await see("参考答案");
+  await p.reload();
+  await see("参考答案");
+  await answer(cache[2].answers, "3");
+  await see("本题答对");
+  await click("盲区复习");
+  await see("提示后答对 1");
+  await see("看答案或解析后答对 1");
+  const [stats] = (await latest()).topics;
+  assert.deepEqual([stats.passed, stats.hinted, stats.explained], [1, 1, 1]);
+  await click("开始复习 →");
+  await p.locator("#answer").waitFor();
+  await click("盲区复习");
+  await p.locator("summary[data-hint]").click();
+  await click("速成课堂");
+  await see("先统一成字节");
+  assert.equal((await latest()).lesson.helpLevel, 1);
+  await answer(cache[3].answers, "3");
+  await see("本题答对");
+  console.log("PASS 同题原文与重启、导航、无帮助草稿、首次答案、三类正确统计");
+  await click("突击计划");
+  await p.fill("[name=sharedDaily]", "60");
+  await p.fill("[name=start]", "00:00");
+  await p.fill("[name=end]", "23:59");
+  await click("生成复习路线 →");
+  await see("第 1 版");
+  await stop();
+  await start();
+  await p.reload();
+  await click("突击计划");
+  assert.equal(await p.inputValue("[name=sharedDaily]"), "60");
+  const first = await (
+    await fetch(base + "/api/course?id=" + id + "&view=library")
+  ).json();
+  const second = await latest();
+  assert.equal(first.sharedDaily, 60);
+  const tasks = [...first.plan.tasks, ...second.plan.tasks].sort(
+    (a, b) => a.start - b.start,
+  );
+  assert(first.plan.tasks.length && second.plan.tasks.length);
+  for (let i = 1; i < tasks.length; i++)
+    assert(tasks[i].start >= tasks[i - 1].end);
+  const byDay = Map.groupBy([...tasks, ...data.completed], (t) =>
+    new Date(t.at ?? t.start).toDateString(),
+  );
+  for (const day of byDay.values())
+    assert(day.reduce((s, t) => s + t.minutes, 0) <= 60);
+  console.log("PASS 共享每日 60 分钟、实耗扣减、重启和无重叠");
+  await click("＋ 新建课程");
+  await p.setInputFiles("#files", [
+    file(
+      "范围样例.txt",
+      "第1章 引言\n第3章 3.1 加法\n第3章 3.2 减法\n第4章 浮点数\n沿用上一页的例子，本页计算尾数、阶码与对阶结果。\n第8章 总结",
+    ),
+  ]);
+  await p.fill("[name=scope]", "第 1～6、8 章，排除第 4 章浮点数");
+  await click("解析课程资料 →");
+  await click("确认范围，生成导读 →");
+  await see("开始第一节");
+  const scopeCourse = await latest();
+  assert.doesNotMatch(
+    JSON.stringify([scopeCourse.groups, scopeCourse.topics]),
+    /浮点数|尾数|阶码/,
+  );
+  await click("资料与范围");
+  await p.fill("[name=scope]", "只考第3章第2节");
+  await click("重新识别");
+  await p.waitForFunction(
+    () => document.querySelectorAll("[name=ids]:checked").length === 1,
+  );
+  await click("确认范围，生成导读 →");
+  await see("开始第一节");
+  assert.deepEqual(
+    (await latest()).pages.filter((x) => x.on).map((x) => x.section),
+    ["3.2"],
+  );
+  console.log("PASS 章节排除和只考小节重新确认");
+  await p.goto(base + "/library");
+  await p.selectOption("#courses", "");
+  await p.fill("#course", "试卷与作业核对");
+  const batch = async (docs, group, count, hold = false) => {
+    await p.fill("#bundle", group);
+    await p.setChecked("#holdBatch", hold);
+    await p.setInputFiles("#files", docs);
+    await p.click("#upload");
+    await p.waitForFunction(
+      (n) =>
+        document.querySelectorAll("#catalog button").length === n &&
+        !document.body.style.cursor,
+      count,
+    );
+  };
+  const paperText =
+    "第3章 综合题\n1.（10分）分析电路。\n（1）欧姆定律求电压\n（2）计算串联电阻的电流";
+  await batch(
+    [
+      file("2025年试卷A.txt", paperText),
+      file("试卷A副本.txt", paperText.replace("分析", "分 析")),
+      file("试卷B.txt", "第3章\n1、计算题（5分）欧姆定律求电流"),
+      file("独立答案.txt", "1. CROSS_KEY"),
+      file("课件.txt", "例题：HIDDEN_PAPER_CANARY\n答案：HIDDEN_KEY_CANARY"),
+    ],
+    "",
+    5,
+  );
+  await batch(
+    [
+      file("期末试卷.txt", "第1题（3分）HIDDEN_PAPER_CANARY"),
+      file("试卷答案.txt", "1. HIDDEN_KEY_CANARY"),
+    ],
+    "预留卷",
+    7,
+    true,
+  );
+  await batch(
+    [
+      file("作业.txt", "1. 求串联电阻 R1 与 R2 的电流"),
+      file("作业答案.txt", "1. HOMEWORK_ANSWER"),
+      file(
+        "实验指导书.txt",
+        "实验一 串联电路\n实验原理：电阻串联\n思考题：串联电路各段电流为何相等？",
+      ),
+    ],
+    "作业一",
+    10,
+  );
+  await p.getByText("实验记录 · 1 份").click();
+  await p.locator("#evidence summary").filter({ hasText: "· 指导书" }).click();
+  await see("电阻串联");
+  await p.getByText("作业与思考题 · 2 题").click();
+  await p.locator("#evidence summary").filter({ hasText: "待确认" }).click();
+  await click("确认此答案");
+  await see("已选用");
+  const eId = new URL(p.url()).searchParams.get("id");
+  await stop();
+  await start();
+  await p.reload();
+  await p.getByText("作业与思考题 · 2 题").click();
+  await see("第 1 题 · 已确认");
+  await p.click("#home");
+  await click("确认范围，生成导读 →");
+  await click("考点地图");
+  await p.getByText("试卷分析 · 2 套").click();
+  await see("已识别 10 分");
+  await see("已识别 5 分");
+  const evidence = await latest();
+  assert.doesNotMatch(
+    JSON.stringify(evidence),
+    /HIDDEN_|CROSS_KEY|HOMEWORK_ANSWER/,
+  );
+  for (const f of evidence.files.filter((x) => x.hold || x.overlap)) {
+    const params = "course=" + eId + "&id=" + f.id;
+    assert(!(await fetch(base + "/api/file?" + params)).ok);
+    const details = await (
+      await fetch(base + "/api/media?op=details&" + params)
+    ).json();
+    assert.deepEqual(details.results, []);
+  }
+  assert.equal(evidence.files.filter((x) => x.hold || x.overlap).length, 3);
+  await p.setViewportSize({ width: 390, height: 844 });
+  await fits();
+  console.log(
+    "PASS 试卷去重与分值、预留及重复原件隔离、实验核对、作业答案确认重启",
+  );
+  assert.deepEqual(errors, []);
+  console.log(
+    "PASS 预留组 → 4 处来源 → 排程 → 提示与草稿 → 高自信错题 → 重启复测 → 90 分钟重排 → 手机宽度",
+  );
+} finally {
+  await browser?.close();
+  await stop();
+}

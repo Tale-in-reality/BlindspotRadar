@@ -646,6 +646,39 @@ try {
   assert.equal(cEdit.pages.length, editPagesBefore, "编辑后包重导新增 0 题");
   console.log("PASS edited preview recount + privacy gate + import consistency");
 
+  // Optional link metadata must not change the default v2 download tests.
+  popup = await collectPopup();
+  await popup.check("#withLayout");
+  const [mappedDownload] = await Promise.all([
+    popup.waitForEvent("download"),
+    popup.click("#save"),
+  ]);
+  const mapFile = path.join(dlDir, "linked.bspot");
+  await mappedDownload.saveAs(mapFile);
+  const mapped = JSON.parse(fs.readFileSync(mapFile, "utf8"));
+  assert.deepEqual(mapped.layout.groups, [
+    { pictures: [0], missing: [0] },
+    { pictures: [1], missing: [] },
+  ]);
+  recv = await directSend(popup);
+  assert.match(await importReceived(recv, { name: "配图核对" }), /新增 2 题/);
+  const linked = await getCourse(
+    (await listCourses()).find((x) => x.name === "配图核对").id,
+  );
+  const fileWithMap = linked.files.find((x) => x.kind === "bspot");
+  assert.deepEqual(fileWithMap.packet.layout, mapped.layout);
+  await recv.goto(
+    BASE + "/library?id=" + linked.id + "&file=" + fileWithMap.id + "&part=1",
+  );
+  await recv.waitForSelector(".assignment");
+  assert.match(await recv.locator(".assignment").textContent(), /未公布/);
+  assert.equal(await recv.inputValue("#mine"), "B");
+  assert.equal(await recv.inputValue("#answer"), "");
+  assert.equal(await recv.locator(".assignment img").count(), 1);
+  await recv.close();
+  await popup.close();
+  console.log("PASS 逐题配图、缺图位置、仅学生答案时参考值留空");
+
   // 6) 直送接收面板取消：不写入
   popup = await collectPopup();
   recv = await directSend(popup);

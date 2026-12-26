@@ -20,6 +20,38 @@ try {
   browser = await chromium.launch({ channel: "msedge" });
   const p = await browser.newPage();
   p.setDefaultTimeout(40000);
+  for (const [platform, key] of [
+    ["学习通", "chaoxing"],
+    ["雨课堂", "yuketang"],
+  ]) {
+    await p.setContent(
+      fs.readFileSync("tests/fixtures/" + key + ".html", "utf8"),
+    );
+    await p.addScriptTag({ path: "extension/collect.js" });
+    const result = await p.evaluate((x) => visibleMaterial(x), platform);
+    assert.doesNotMatch(result.text, /课件展示区文字|隐藏参考/);
+    assert.equal(result.layout.groups.length, 2);
+    assert.deepEqual(
+      result.layout.groups.map((g) => g.pictures.length),
+      key === "chaoxing" ? [2, 0] : [0, 0],
+    );
+    const partial = await p.evaluate((x) => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector("section p"));
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      return visibleMaterial(x);
+    }, platform);
+    assert(partial.layout.partial);
+    assert.doesNotMatch(partial.text, /作答|我的答案|参考答案/);
+    assert.equal(partial.images.length, 0);
+    await p.setContent('<div class="slide-content">只有课件内容</div>');
+    assert.match(
+      (await p.evaluate((x) => visibleMaterial(x), platform)).blocked,
+      /手动选中/,
+    );
+  }
+  console.log("PASS 双题、多图、手动选半题、课件与隐藏答案隔离");
   let packets = [];
   for (let [platform, name] of [
     ["学习通", "mark_item"],

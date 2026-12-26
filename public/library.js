@@ -47,8 +47,51 @@ async function run(fn) {
     document.body.style.cursor = "";
   }
 }
+const previewUrls = [];
+function orderImages() {
+  for (const url of previewUrls) URL.revokeObjectURL(url);
+  previewUrls.length = 0;
+  const panel = $("imageQueue");
+  panel.replaceChildren();
+  panel.hidden =
+    !files.length ||
+    !files.every((file) => /\.(png|jpe?g|webp)$/i.test(file.name));
+  if (panel.hidden) return;
+  panel.innerHTML =
+    '<p>请核对截图顺序和缺页。导入按以下顺序保存，每张图保留原件，完全重复的图片只收录一次。</p><div class="thumbnails"></div>';
+  const grid = panel.querySelector(".thumbnails");
+  files.forEach((file, i) => {
+    const url = URL.createObjectURL(file);
+    previewUrls.push(url);
+    const card = document.createElement("section");
+    card.innerHTML =
+      '<img loading="lazy" alt="待导入截图"><b>' +
+      (i + 1) +
+      " · " +
+      h(file.name) +
+      "</b><div><button " +
+      (!i ? "disabled" : "") +
+      ">前移</button><button " +
+      (i === files.length - 1 ? "disabled" : "") +
+      '>后移</button><button class="link">移除</button></div>';
+    card.querySelector("img").src = url;
+    card.querySelector("img").onerror = () =>
+      card.querySelector("b").append(" · 无法预览，请核对");
+    card.querySelectorAll("button").forEach(
+      (b, j) =>
+        (b.onclick = () => {
+          if (active) return;
+          files.splice(i, 1);
+          if (j < 2) files.splice(i + (j ? 1 : -1), 0, file);
+          enqueue([]);
+        }),
+    );
+    grid.append(card);
+  });
+}
 function enqueue(add) {
   files.push(...add);
+  orderImages();
   $("pending").textContent = files.length
     ? "待导入 " +
       files.length +
@@ -95,6 +138,10 @@ $("upload").onclick = () =>
       form.set("name", c?.name || $("course").value);
       form.set("scope", $("range").value);
       form.set("source", $("source").value);
+      form.set("library", "1");
+      form.set("role", $("role").value);
+      form.set("hold", $("holdBatch").checked ? "1" : "0");
+      form.set("bundle", $("bundle").value);
       if (c) {
         form.set("course", c.id);
         form.set("version", c.version);
@@ -122,6 +169,9 @@ $("upload").onclick = () =>
       enqueue([]);
       history.replaceState(null, "", "/library?id=" + c.id);
     }
+    $("role").selectedIndex = 0;
+    $("bundle").value = "";
+    $("holdBatch").checked = false;
     await init(c.id);
     const failedNew = c.files.slice(beforeCount).filter((x) => x.failed);
     if (failedNew.length)
@@ -138,6 +188,8 @@ $("upload").onclick = () =>
 $("courses").onchange = (e) => {
   if (!e.target.value) {
     c = null;
+    $("evidence").hidden = true;
+    $("evidence").innerHTML = "";
     $("workspace").hidden = true;
     $("quality").innerHTML = "";
     $("newfields").style.display = "";
@@ -159,7 +211,7 @@ async function init(id) {
       .map((x) => `<option value="${x.id}">${h(x.name)}</option>`)
       .join("");
   if (!id) return;
-  c = await api("/api/course?id=" + id);
+  c = await api("/api/course?id=" + id + "&view=library");
   $("courses").value = id;
   $("title").textContent = "追加至 " + c.name;
   $("newfields").hidden = true;
@@ -170,7 +222,62 @@ async function init(id) {
   f = null;
   report();
 }
+function renderEvidence(openId) {
+  const root = $("evidence"),
+    items = c.homework || [],
+    labs = c.labs || [];
+  if (!items.length && !labs.length) {
+    root.hidden = true;
+    root.innerHTML = "";
+    return;
+  }
+  root.hidden = false;
+  const source = (r) =>
+    `<button class="link" data-file="${h(r.file)}" data-part="${r.part}">核对 ${h(r.loc)}</button>`;
+  const labList = labs
+    .map(
+      (
+        l,
+      ) => `<details><summary>${h(l.name)} · ${h(l.kind)}</summary><p>输出与结论只在此供核对，不作为标准答案。点击来源可校对文本。</p>
+    ${
+      Object.entries(l.fields)
+        .map(
+          ([key, rows]) =>
+            `<h4>${h(key)}</h4>${rows.map((r) => `<p>${h(r.text)} ${r.unverified ? " · OCR 待核" : ""} ${source(r)}</p>`).join("")}`,
+        )
+        .join("") || "没有可识别的实验字段，请在下方选择原件核对。"
+    }</details>`,
+    )
+    .join("");
+  const questions = items
+    .map(
+      (
+        q,
+      ) => `<details ${q.id === openId ? "open" : ""}><summary>${h(q.name)} · ${q.number ? "第 " + h(q.number) + " 题" : "题号待核对"} · ${h(q.status)}</summary>
+    <pre>${h(q.stem)}</pre>${q.refs.map(source).join("")}
+    ${q.mine ? "<p>我的作答　" + h(q.mine) + "</p>" : ""}${q.comment ? "<p>批注　" + h(q.comment) + "</p>" : ""}
+    ${q.candidates
+      .map(
+        (
+          a,
+        ) => `<article><small>${h(a.name)}</small><pre>${h(a.answer)}</pre>${a.refs.map(source).join("")}
+    ${a.id === q.confirmed ? "<strong>已选用</strong>" : `<button class="ghost" data-question="${q.id}" data-choice="${a.id}">确认此答案</button>`}</article>`,
+      )
+      .join("")}
+    ${q.candidates.length ? `<button class="link" data-question="${q.id}">解除关联</button>` : ""}</details>`,
+    )
+    .join("");
+  root.innerHTML =
+    (labs.length
+      ? `<details><summary>实验记录 · ${labs.length} 份</summary>${labList}</details>`
+      : "") +
+    (items.length
+      ? `<details ${openId ? "open" : ""}><summary>作业与思考题 · ${items.length} 题</summary>
+     <p>同组同题号的答案只列为候选。请先核对来源，确认结果仅供复习，不参与自动判分。</p>${questions}</details>`
+      : "");
+}
 function report() {
+  renderEvidence();
   let valid = c.files.filter((x) => !x.duplicate && !x.failed),
     sum = (k) => valid.reduce((n, x) => n + (x[k] || 0), 0);
   $("quality").innerHTML = [
@@ -205,7 +312,7 @@ function report() {
       .reverse()
       .map(
         (x) =>
-          `<article><small>${h(x.type)} · ${h(x.source)} / ${h(x.loc)}${x.physical ? " · 原页 " + h(x.physical) : ""}</small><pre>${h(x.text)}</pre>${x.image ? '<img src="/api/media?op=clip&course=' + c.id + "&id=" + x.file + "&clip=" + x.image + '">' : ""}<details><summary>核对作答与解析</summary><pre>参考：${h(x.answer)}\n我的作答：${h(x.mine)}\n解析：${h(x.comment)}</pre></details></article>`,
+          `<article><small>${h(x.type)}${x.stale ? " · 原文已修改，请复核" : ""} · ${h(x.source)} / ${h(x.loc)}${x.physical ? " · 原页 " + h(x.physical) : ""}</small><pre>${h(x.text)}</pre>${x.image ? '<img src="/api/media?op=clip&course=' + c.id + "&id=" + x.file + "&clip=" + x.image + '">' : ""}<details><summary>核对作答与解析</summary><pre>参考：${h(x.answer)}\n我的作答：${h(x.mine)}\n解析：${h(x.comment)}</pre></details></article>`,
       )
       .join("") || "框选题图或校对文本后，可以在此复习。";
 }
@@ -229,8 +336,28 @@ function catalog() {
 const media = (op, page = 1, id = f.id) =>
   "/api/media?course=" + c.id + "&id=" + id + "&op=" + op + "&page=" + page;
 document.onclick = (e) => {
+  const action = e.target.closest("[data-question]");
+  if (action)
+    return run(async () => {
+      c = await api("/api/action", {
+        course: c.id,
+        version: c.version,
+        action: "linkAnswer",
+        question: action.dataset.question,
+        choice: action.dataset.choice || null,
+      });
+      renderEvidence(action.dataset.question);
+    });
   const id = e.target.closest("[data-file]")?.dataset.file;
-  if (id) run(() => openFile(id));
+  if (id)
+    run(async () => {
+      await openFile(
+        id,
+        Number(e.target.closest("[data-file]").dataset.part) || 0,
+      );
+      if (e.target.closest("#evidence"))
+        $("reader").scrollIntoView({ block: "start" });
+    });
 };
 async function manage(op, params = {}) {
   c = await api("/api/action", {
@@ -261,6 +388,11 @@ async function openFile(id, i = 0) {
   f = await api(media("details", 1, id));
   idx = Math.min(i, Math.max(0, f.results.length - 1));
   catalog();
+  if (f.overlap) {
+    $("reader").innerHTML =
+      `<h2>${h(f.name)}</h2><p class="warn">资料与预留题目或答案重复。已隐藏原件和命中段落，恢复对应预留组后可核对。</p>`;
+    return;
+  }
   let r = f.results[idx],
     chapter = c.pages.find((p) => p.file === id && p.ch)?.ch || "";
   const primary =
@@ -270,7 +402,7 @@ async function openFile(id, i = 0) {
  ${
    f.failed
      ? button("重试读取", "retry")
-     : `${button(f.main ? "取消主资料" : "设为主资料", "main")}${button(f.hold ? "恢复学习" : "隔离为预留卷", "hold")}
+     : `<p>${h(f.role || "自动识别")}${f.bundle ? " · 同组操作 " + h(f.bundle) : ""}${f.exposed ? " · 已进入过导读，不再作为未见试卷" : ""}</p>${!f.hold ? '<select id="setrole" aria-label="更正资料类别">' + [...$("role").options].map((o) => "<option " + (o.value === f.role ? "selected" : "") + ">" + h(o.value) + "</option>").join("") + "</select>" : ""}${button(f.main ? "取消主资料" : "设为主资料", "main")}${button(f.hold ? "恢复学习" : "隔离为预留卷", "hold")}
  <input type="number" id="chapter" min="1" max="999" placeholder="章号" value="${h(chapter)}">${button("校准章节", "align")}
  <p>${f.similar ? "近似版本：" + h(f.similar) : ""} ${f.match ? "主资料候选：" + h(f.match.name) + "，请核对后校准章号。" : ""}</p>${primary ? button("采用主资料第 " + primary + " 章", "match") : ""}
  ${(f.related || []).map((m) => `<button class="link" data-file="${m.id}">关联 · ${h(m.name)} · ${m.score}%</button>`).join("")}
@@ -279,6 +411,17 @@ async function openFile(id, i = 0) {
   if (f.failed) {
     $("retry").onclick = () => run(() => manage("retry"));
     return;
+  }
+  if ($("setrole"))
+    $("setrole").onchange = () =>
+      run(() => manage("role", { value: $("setrole").value }));
+  if (!f.hold) {
+    $("setrole").insertAdjacentHTML(
+      "afterend",
+      `<label>资料组 <input id="groupName" maxlength="64" placeholder="与作业或试卷的答案组名一致" value="${h(f.bundle)}"></label>${button("更新组名", "setgroup")}`,
+    );
+    $("setgroup").onclick = () =>
+      run(() => manage("bundle", { value: $("groupName").value }));
   }
   for (let op of ["main", "hold"]) $(op).onclick = () => run(() => manage(op));
   if ($("match"))
@@ -298,6 +441,7 @@ async function openFile(id, i = 0) {
   $("content").innerHTML =
     `<div class="row">${button("上一段", "prev")}<select id="page">${f.results.map((v, j) => `<option value="${j}" ${idx === j ? "selected" : ""}>${h(v.loc)} ${v.checked ? "已校对" : v.ocr ? "OCR" : ""}</option>`).join("")}</select>${button("下一段", "next")}</div>
  ${visual ? `${button("查看原页", "render")}<input type="number" min="1" id="physical" value="${page}"> ${f.kind === "ppt" ? "旧 PPT 文本段和物理页可能不一致，请核对。" : ""}${/^(pptx?|pdf)$/.test(f.kind) ? button("识别页面表格", "tabulate") + button("重新 OCR 本页", "rescan") : ""}` : ""}
+ ${f.kind === "pdf" ? '<div id="slideTools"></div>' : ""}
  <div id="tables">${meta.tables
    .filter((t) => f.kind === "docx" || t.page === page)
    .map((t) => grid(t.grid))
@@ -306,14 +450,23 @@ async function openFile(id, i = 0) {
  <div id="cropper" hidden><p>拖框选择题图，或按打印布局分格。先核对页码，选区只保留图像。</p>
  <div id="imgwrap"><canvas id="canvas"></canvas></div><input id="rows" type="number" value="2" min="1" max="8"> 行 × <input id="cols" type="number" value="1" min="1" max="8"> 列 ${button("生成分格", "split")}<div id="cells"></div>
  <img id="clip"><div><button id="ocr">选区 OCR 与网格</button><select id="vision"><option value="graph">自动机与流程图</option><option value="tree">思维导图与语法树</option><option value="formula">公式转 LaTeX</option><option value="table">表格转 Markdown</option></select><button id="interpret">本地视觉解读</button></div><br>${button("复制选区", "copy")}${button("下载 PNG", "png")}${button("取消选区", "clear")}</div>
- <h3>文字校对</h3><p id="cue">${r.ocr ? "OCR 低置信行：" + r.uncertain + "。箭头、上下标和空串 ε 需核对。" : "修改只写入课程副本，不覆盖原文件。"}</p>
- <textarea id="text">${h(r.text)}</textarea>
+ ${r.question ? recordView(r.question) : ""}<h3>文字校对</h3><p id="cue">${r.ocr ? "OCR 低置信行：" + r.uncertain + "。箭头、上下标和空串 ε 需核对。" : "修改只写入课程副本，不覆盖原文件。"}</p>
+ <textarea id="text">${h(r.text)}</textarea>${r.revisions?.length ? "<details><summary>修订记录 · " + r.revisions.length + " 次</summary>" + r.revisions.map((x) => "<pre>" + h(x.text) + "</pre>").join("") + button("恢复初始文本", "original") + "</details>" : ""}
  ${button("保存校对", "edit")}${button("按位置看层级", "tree")}${button("整理特殊符号", "symbols")}
  <pre id="lines"></pre>
  <h3>整理为题目或知识卡</h3><select id="questions"></select>
  <textarea id="question" placeholder="题干或摘录，保存前核对配图"></textarea>
  <input id="answer" placeholder="已公布的参考答案，不确定则留空"><input id="mine" placeholder="我的历史答案"><input id="comment" placeholder="教师批语、解析">
  <button id="card">加入知识卡</button><button id="exam">加入题库</button><p id="saved"></p>`;
+  setupSlides(r);
+  if (r.cell) {
+    $("rescan").hidden = true;
+    $("tree").hidden = true;
+    $("physical").disabled = true;
+    $("render").textContent = "查看原页并定位第 " + r.cell + " 格";
+    if (!r.text)
+      $("cue").textContent = "本格没有可读文字，请查看原图并手动补录。";
+  }
   if ($("physical"))
     $("physical").onchange = () => {
       cut = null;
@@ -324,6 +477,9 @@ async function openFile(id, i = 0) {
   $("prev").onclick = () => run(() => openFile(id, Math.max(0, idx - 1)));
   $("next").onclick = () => run(() => openFile(id, idx + 1));
   $("text").onchange = prepare;
+  if ($("original"))
+    $("original").onclick = () =>
+      run(() => manage("edit", { text: r.revisions[0].text }));
   $("edit").onclick = () =>
     run(() => manage("edit", { text: $("text").value }));
   $("tree").onclick = () => {
@@ -377,33 +533,57 @@ async function openFile(id, i = 0) {
           mine: $("mine").value,
           comment: $("comment").value,
           physical: $("physical") ? physical() : null,
+          cell: r.cell || null,
           image: cut?.toDataURL(),
         });
         $("saved").textContent = "已保存至下方摘录与题库";
       });
 }
 
+function recordView(q) {
+  const pic = q.images.filter((id) =>
+    c.files.some((f) => f.id === id && !f.hold && !f.duplicate),
+  );
+  return `<article class="assignment"><small>原位置 ${q.position} · ${h(q.type)}题${q.partial ? " · 部分选区，请复核" : ""}</small>
+    <h3>${h(q.stem)}</h3>${q.options.map((x) => "<p>" + h(x) + "</p>").join("")}
+    ${pic.map((id) => '<img loading="lazy" alt="此题配图" src="' + media("render", 1, id) + '">').join("")}
+    ${q.missing.map((m) => '<p class="warn">' + h(m) + "</p>").join("")}
+    <details><summary>核对作答和参考答案</summary><pre>我的作答　${h(q.mine || "未提供")}\n参考答案　${h(q.answer || "未公布")}\n批注与解析　${h(q.comment || "未提供")}</pre></details></article>`;
+}
 function prepare() {
-  const parts = $("text")
-    .value.split(/\n(?=\s*\d{1,3}\s*[.、，．)）])/)
-    .filter((x) => x.trim());
+  const row = f.results[idx];
+  const rawText = $("text").value;
+  const parts = (
+    row.question ? [rawText] : rawText.split(/\n(?=\s*\d{1,3}\s*[.、，．)）])/)
+  ).filter((x) => x.trim());
   $("questions").innerHTML = parts
     .map((p, i) => `<option value="${i}">${h(p.slice(0, 48))}</option>`)
     .join("");
   $("questions").onchange = () => {
+    if (row.question && row.text === rawText) {
+      const q = row.question;
+      $("question").value = [q.stem, ...q.options].join("\n");
+      $("answer").value = q.answer || "";
+      $("mine").value = q.mine;
+      $("comment").value = q.comment;
+      return;
+    }
     let raw = parts[+$("questions").value] || "";
     let mine = raw.match(/(?:我的答案|我的作答|学生答案)[：: ]*([^\n]*)/)?.[1];
-    let answer =
-      raw.match(/(?:正确答案|参考答案|标准答案|^答案)[：: ]*([^\n]*)/m)?.[1] ||
-      raw.match(/[（(]\s*([A-D]{1,4})\s*[)）]/i)?.[1] ||
-      raw.match(/[：:]\s*([A-D]{1,4})\s*(?:\n|$)/)?.[1];
-    $("question").value = raw
-      .split(
-        /我的答案|我的作答|学生答案|正确答案|参考答案|标准答案|教师批语|答案解析|解析[:：]|\n答案[:：]/,
-      )[0]
-      .replace(/[（(]\s*[A-D]{1,4}\s*[)）]/, "（ ）")
-      .replace(/[：:]\s*[A-D]{1,4}\s*(?=\n|$)/, "：");
-    $("answer").value = answer || "";
+    const answer = raw
+      .match(
+        /(?:^|\s)(?:正确答案|参考答案|标准答案|答案)\s*[：:]\s*([^\n]*)/m,
+      )?.[1]
+      ?.trim();
+    $("question").value = raw.split(
+      /我的答案|我的作答|学生答案|正确答案|参考答案|标准答案|教师批语|答案解析|解析[:：]|\n答案[:：]/,
+    )[0];
+    $("answer").value =
+      /^(?:未公布|未提供|暂无|无|未显示|未公开|待公布|暂未公布)[。.!！]?$/.test(
+        answer,
+      )
+        ? ""
+        : answer || "";
     $("mine").value = mine || "";
     $("comment").value =
       raw.match(/(?:教师批语|解析)[：: ]*([\s\S]*)/)?.[1] || "";
@@ -480,6 +660,14 @@ async function render() {
     ctx.strokeStyle = "#3fa76a";
     ctx.strokeRect(x, y, w, h);
   }
+  const row = f.results[idx];
+  if (row.box && physical() === row.page) {
+    const [x, y, x2, y2] = row.box.map((v, i) =>
+      Math.round(v * (i % 2 ? image.height : image.width)),
+    );
+    crop(x, y, x2 - x, y2 - y);
+    $("imgwrap").scrollTop = (y * canvas.clientWidth) / canvas.width;
+  }
   canvas.onpointerdown = (e) => {
     canvas.setPointerCapture(e.pointerId);
     start = point(e);
@@ -546,7 +734,7 @@ async function render() {
     cut = null;
     $("clip").removeAttribute("src");
   };
-  $("clear").onclick();
+  if (!cut) $("clear").onclick();
 }
 function receiveBlocks(text) {
   return String(text || "")
@@ -570,8 +758,9 @@ function receiveCleanTitle(value) {
 }
 function receiveFileName(p) {
   const safe =
-    receiveCleanTitle(p.title).replace(/[\\/:*?"<>|]/g, "_").slice(0, 60) ||
-    "采集资料";
+    receiveCleanTitle(p.title)
+      .replace(/[\\/:*?"<>|]/g, "_")
+      .slice(0, 60) || "采集资料";
   return (p.platform || "采集") + "-" + safe + ".bspot";
 }
 function receiveDisplayUrl(value) {
@@ -675,13 +864,16 @@ function importReceived() {
       name = newName,
       scope = $("recvScope").value.trim().slice(0, 500);
     if (targetId) {
-      const current = await api("/api/course?id=" + encodeURIComponent(targetId));
+      const current = await api(
+        "/api/course?id=" + encodeURIComponent(targetId) + "&view=library",
+      );
       if (!current) throw Error("课程不存在，请刷新后重试");
       before = current;
       name = current.name;
       scope = current.scope || "";
     }
     const form = new FormData();
+    form.set("library", "1");
     form.set("name", String(name).slice(0, 90));
     form.set("scope", scope);
     form.set("source", p.platform);
@@ -736,11 +928,7 @@ function importReceived() {
           ).length;
           const message =
             questions > 0
-              ? "写入完成：新增 " +
-                questions +
-                " 题、" +
-                images +
-                " 张图片。"
+              ? "写入完成：新增 " + questions + " 题、" + images + " 张图片。"
               : "写入完成：资料库已有相同内容，新增 0 题。";
           await init(data.id);
           $("recvStatus").textContent = message;
@@ -755,8 +943,7 @@ function importReceived() {
     });
   })()
     .catch((e) => {
-      $("recvStatus").textContent =
-        "写入失败：" + e.message + "，可重试。";
+      $("recvStatus").textContent = "写入失败：" + e.message + "，可重试。";
     })
     .finally(() => {
       recvBusy = false;
