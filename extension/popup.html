@@ -1,0 +1,90 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  body {
+    width: 380px;
+    color: #214937;
+    font: 14px/1.6 system-ui;
+  }
+  #counts {
+    display: flex;
+    gap: 10px;
+    background: #edf5e5;
+    padding: 8px 10px;
+    border-radius: 8px;
+    margin: 8px 0;
+  }
+  #counts b {
+    color: #164536;
+    font-size: 16px;
+  }
+  #missing {
+    color: #995320;
+    margin: 6px 0;
+    padding-left: 20px;
+  }
+  button {
+    color: white;
+    background: #164536;
+    padding: 10px;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  #cancel {
+    background: #6b7a72;
+  }
+  textarea {
+    width: 98%;
+    height: 240px;
+  }
+  img {
+    max-width: 110px;
+    margin: 3px;
+  }
+  #status {
+    margin-top: 8px;
+    color: #995320;
+    white-space: pre-line;
+  }
+  #privacy {
+    margin: 6px 0;
+    color: #995320;
+  }
+  #privacyConfirm {
+    display: block;
+    margin: 6px 0;
+    padding: 6px 8px;
+    background: #fff4e5;
+    border-radius: 8px;
+  }
+</style>
+<h3>盲点雷达 · 可见资料</h3>
+<div id="info">正在读取当前页面…</div>
+<div id="counts" hidden>
+  <span>题数 <b id="qcount">0</b></span>
+  <span>图片 <b id="icount">0</b></span>
+  <span>缺失 <b id="mcount">0</b></span>
+</div>
+<ul id="missing" hidden></ul>
+<textarea
+  id="draft"
+  placeholder="预览当前可见题干，可删除无关个人信息后再发送"
+></textarea>
+<div id="pics"></div>
+<p id="privacy" hidden></p>
+<label id="privacyConfirm" hidden
+  ><input type="checkbox" id="privacyOk" /> 我已人工核对内容，确认不含个人信息或凭据</label
+>
+<div>
+  <button id="send" disabled>直送到资料中心</button>
+  <button id="save" disabled>保存采集包</button>
+  <button id="cancel" disabled>取消</button>
+</div>
+<div id="status" role="status"></div>
+<script src="collect.js"></script>
+<script src="popup.js"></script>

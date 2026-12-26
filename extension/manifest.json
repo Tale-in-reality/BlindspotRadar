@@ -1,0 +1,10 @@
+{
+  "name": "盲点雷达 · 采集助手",
+  "description": "仅在点击后提取当前可见的学习通、雨课堂资料，预览后下载或送入本机资料中心。",
+  "version": "1.6.0",
+  "manifest_version": 3,
+  "permissions": ["activeTab", "scripting", "storage"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html" },
+  "host_permissions": ["http://127.0.0.1/*"]
+}

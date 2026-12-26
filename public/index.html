@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>盲点雷达 · 期末突击学习空间</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="row">
+        <strong><i></i>盲点雷达</strong>
+        <div class="tools">
+          <a href="/library" id="lib">资料中心</a><em id="mode"></em
+          ><select id="switch" aria-label="切换课程"></select
+          ><button type="button" data-act="new">＋ 新建课程</button>
+        </div>
+      </div>
+    </header>
+    <div id="nav"></div>
+    <div id="notice" role="alert" hidden></div>
+    <div id="busy" hidden>正在处理，请稍候…</div>
+    <main id="main"></main>
+  </body>
+</html>

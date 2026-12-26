@@ -1,0 +1,780 @@
+const $ = (id) => document.getElementById(id);
+const h = (s) =>
+  String(s ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+const button = (name, id) =>
+  `<button class="ghost" id="${id}">${name}</button>`;
+let c,
+  f,
+  idx = 0,
+  files = [],
+  image,
+  cut,
+  active = false,
+  recvPacket = null,
+  recvBusy = false;
+async function api(path, data) {
+  let r = await fetch(
+    path,
+    data
+      ? {
+          method: "POST",
+          body: data instanceof FormData ? data : JSON.stringify(data),
+        }
+      : {},
+  );
+  if (!r.ok) throw Error((await r.json()).error);
+  return r.headers.get("Content-Type").startsWith("image")
+    ? r.blob()
+    : r.json();
+}
+async function run(fn) {
+  if (active) return;
+  active = true;
+  $("status").textContent = "正在处理…";
+  document.body.style.cursor = "progress";
+  try {
+    const message = await fn();
+    $("status").textContent = typeof message === "string" ? message : "";
+  } catch (e) {
+    $("status").textContent = e.message;
+    alert(e.message);
+  } finally {
+    active = false;
+    document.body.style.cursor = "";
+  }
+}
+function enqueue(add) {
+  files.push(...add);
+  $("pending").textContent = files.length
+    ? "待导入 " +
+      files.length +
+      " 份：" +
+      files
+        .slice(0, 6)
+        .map((x) => x.name)
+        .join("、")
+    : "";
+  if (!c && !$("course").value && files.length)
+    $("course").value =
+      files[0].webkitRelativePath?.split("/")[0] || files[0].name.split(".")[0];
+}
+for (let id of ["files", "folder"])
+  $(id).onchange = (e) => {
+    enqueue([...e.target.files]);
+    e.target.value = "";
+  };
+document.onpaste = (e) => {
+  if (e.clipboardData.files.length) {
+    e.preventDefault();
+    enqueue([...e.clipboardData.files]);
+  }
+};
+$("upload").onclick = () =>
+  run(async () => {
+    if (!files.length || (!c && !$("course").value.trim()))
+      throw Error("请填写课程名并选择文件");
+    const progress = $("progress");
+    progress.hidden = false;
+    progress.max = files.length;
+    progress.value = 0;
+    const beforeCount = c?.files?.length || 0;
+    while (files.length) {
+      let bytes = 0,
+        batch = [];
+      for (let x of files) {
+        if (batch.length >= 20 || (bytes + x.size > 95000000 && batch.length))
+          break;
+        batch.push(x);
+        bytes += x.size;
+      }
+      const form = new FormData();
+      form.set("name", c?.name || $("course").value);
+      form.set("scope", $("range").value);
+      form.set("source", $("source").value);
+      if (c) {
+        form.set("course", c.id);
+        form.set("version", c.version);
+      }
+      for (let x of batch) {
+        if (x.size > 50000000)
+          throw Error("文件超过 50 MB：" + x.name + "。请刷新后分拆导入。");
+        form.append("files", x);
+      }
+      form.set(
+        "paths",
+        JSON.stringify(batch.map((x) => x.webkitRelativePath || x.name)),
+      );
+      $("status").textContent =
+        "已导入 " +
+        progress.value +
+        " / " +
+        progress.max +
+        "，正在处理 " +
+        batch[0].name +
+        " 等。扫描件 OCR 可能需要数分钟。";
+      c = await api("/api/upload", form);
+      files.splice(0, batch.length);
+      progress.value += batch.length;
+      enqueue([]);
+      history.replaceState(null, "", "/library?id=" + c.id);
+    }
+    await init(c.id);
+    const failedNew = c.files.slice(beforeCount).filter((x) => x.failed);
+    if (failedNew.length)
+      return (
+        "导入完成：" +
+        failedNew.length +
+        " 份失败。原因：" +
+        failedNew
+          .slice(0, 3)
+          .map((x) => x.name + "：" + (x.warnings || []).join("；"))
+          .join(" | ")
+      );
+  });
+$("courses").onchange = (e) => {
+  if (!e.target.value) {
+    c = null;
+    $("workspace").hidden = true;
+    $("quality").innerHTML = "";
+    $("newfields").style.display = "";
+    $("newfields").hidden = false;
+    $("title").textContent = "建立资料库";
+    $("home").href = "/";
+    history.replaceState(null, "", "/library");
+    return;
+  }
+  const id = e.target.value;
+  history.replaceState(null, "", "/library?id=" + id);
+  run(() => init(id));
+};
+async function init(id) {
+  const list = await api("/api/list");
+  $("courses").innerHTML =
+    '<option value="">＋ 新建课程</option>' +
+    list.courses
+      .map((x) => `<option value="${x.id}">${h(x.name)}</option>`)
+      .join("");
+  if (!id) return;
+  c = await api("/api/course?id=" + id);
+  $("courses").value = id;
+  $("title").textContent = "追加至 " + c.name;
+  $("newfields").hidden = true;
+  $("newfields").style.display = "none";
+  $("workspace").hidden = false;
+  $("home").href = "/?course=" + id;
+  $("reader").textContent = "选择文件查看原页、识别结果及题库。";
+  f = null;
+  report();
+}
+function report() {
+  let valid = c.files.filter((x) => !x.duplicate && !x.failed),
+    sum = (k) => valid.reduce((n, x) => n + (x[k] || 0), 0);
+  $("quality").innerHTML = [
+    ["独立资料", valid.length],
+    ["临时跳过", c.skipped || 0],
+    ["OCR 页", sum("ocr")],
+    ["原生表格", sum("tables")],
+    ["重复", c.files.filter((x) => x.duplicate).length],
+    ["失败", c.files.filter((x) => x.failed).length],
+    ["已隔离", valid.filter((x) => x.hold).length],
+    ["章号待定段", c.pages.filter((p) => !p.ch).length],
+  ]
+    .map(([k, v]) => `<b><span>${v}</span>${k}</b>`)
+    .join("");
+  catalog();
+  $("issues").innerHTML =
+    c.files
+      .filter((v) => v.warnings.length || v.similar)
+      .map(
+        (v) =>
+          "<li>" +
+          h(v.path || v.name) +
+          " · " +
+          h(v.warnings.join("；")) +
+          (v.similar ? " · 近似 " + h(v.similar) : "") +
+          "</li>",
+      )
+      .join("") || "未发现文件警告";
+  $("clips").innerHTML =
+    (c.clips || [])
+      .filter((x) => valid.some((v) => v.id === x.file && !v.hold))
+      .reverse()
+      .map(
+        (x) =>
+          `<article><small>${h(x.type)} · ${h(x.source)} / ${h(x.loc)}${x.physical ? " · 原页 " + h(x.physical) : ""}</small><pre>${h(x.text)}</pre>${x.image ? '<img src="/api/media?op=clip&course=' + c.id + "&id=" + x.file + "&clip=" + x.image + '">' : ""}<details><summary>核对作答与解析</summary><pre>参考：${h(x.answer)}\n我的作答：${h(x.mine)}\n解析：${h(x.comment)}</pre></details></article>`,
+      )
+      .join("") || "框选题图或校对文本后，可以在此复习。";
+}
+$("filter").oninput = catalog;
+function catalog() {
+  $("catalog").innerHTML = c.files
+    .filter(
+      (x) =>
+        !x.duplicate &&
+        [x.path, x.name, x.source]
+          .join(" ")
+          .toLowerCase()
+          .includes($("filter").value.toLowerCase()),
+    )
+    .map(
+      (x) =>
+        `<button class="${f?.id === x.id ? "active" : ""}" data-file="${x.id}">${h(x.name)}<em>${h(x.source)} · ${x.parts} 段 ${x.failed ? "读取失败" : x.hold ? "隔离" : x.main ? "主资料" : x.ocr ? "OCR 待核" : x.warnings.length ? "需核对" : ""}</em></button>`,
+    )
+    .join("");
+}
+const media = (op, page = 1, id = f.id) =>
+  "/api/media?course=" + c.id + "&id=" + id + "&op=" + op + "&page=" + page;
+document.onclick = (e) => {
+  const id = e.target.closest("[data-file]")?.dataset.file;
+  if (id) run(() => openFile(id));
+};
+async function manage(op, params = {}) {
+  c = await api("/api/action", {
+    course: c.id,
+    version: c.version,
+    action: "manage",
+    file: f.id,
+    index: idx,
+    op,
+    ...params,
+  });
+  report();
+  if (op !== "card") await openFile(f.id, idx);
+}
+function grid(rows) {
+  return (
+    '<div class="scroll"><table>' +
+    rows
+      .map(
+        (row) =>
+          "<tr>" + row.map((v) => "<td>" + h(v) + "</td>").join("") + "</tr>",
+      )
+      .join("") +
+    "</table></div>"
+  );
+}
+async function openFile(id, i = 0) {
+  f = await api(media("details", 1, id));
+  idx = Math.min(i, Math.max(0, f.results.length - 1));
+  catalog();
+  let r = f.results[idx],
+    chapter = c.pages.find((p) => p.file === id && p.ch)?.ch || "";
+  const primary =
+    f.match && c.pages.find((p) => p.file === f.match.id && p.ch)?.ch;
+  $("reader").innerHTML =
+    `<small>${h(f.title || f.path || f.name)}</small><h2>${h(f.name)}</h2><p class="warn">${h(f.warnings.join("\n"))}</p>
+ ${
+   f.failed
+     ? button("重试读取", "retry")
+     : `${button(f.main ? "取消主资料" : "设为主资料", "main")}${button(f.hold ? "恢复学习" : "隔离为预留卷", "hold")}
+ <input type="number" id="chapter" min="1" max="999" placeholder="章号" value="${h(chapter)}">${button("校准章节", "align")}
+ <p>${f.similar ? "近似版本：" + h(f.similar) : ""} ${f.match ? "主资料候选：" + h(f.match.name) + "，请核对后校准章号。" : ""}</p>${primary ? button("采用主资料第 " + primary + " 章", "match") : ""}
+ ${(f.related || []).map((m) => `<button class="link" data-file="${m.id}">关联 · ${h(m.name)} · ${m.score}%</button>`).join("")}
+ ${f.hold ? "<p>已从教学、导读和卡片中隔离。恢复后再查看。</p>" : `<div id="content"></div>`}`
+ }`;
+  if (f.failed) {
+    $("retry").onclick = () => run(() => manage("retry"));
+    return;
+  }
+  for (let op of ["main", "hold"]) $(op).onclick = () => run(() => manage(op));
+  if ($("match"))
+    $("match").onclick = () =>
+      run(() => manage("chapter", { value: String(primary) }));
+  $("align").onclick = () =>
+    run(() => manage("chapter", { value: $("chapter").value }));
+  if (f.hold) {
+    $("main").disabled = true;
+    $("align").disabled = true;
+    return;
+  }
+  if (!r) return;
+  let page = r.page || idx + 1,
+    visual = /^(pptx?|pdf|jpe?g|webp|png)$/.test(f.kind);
+  const meta = await api(media("meta", page));
+  $("content").innerHTML =
+    `<div class="row">${button("上一段", "prev")}<select id="page">${f.results.map((v, j) => `<option value="${j}" ${idx === j ? "selected" : ""}>${h(v.loc)} ${v.checked ? "已校对" : v.ocr ? "OCR" : ""}</option>`).join("")}</select>${button("下一段", "next")}</div>
+ ${visual ? `${button("查看原页", "render")}<input type="number" min="1" id="physical" value="${page}"> ${f.kind === "ppt" ? "旧 PPT 文本段和物理页可能不一致，请核对。" : ""}${/^(pptx?|pdf)$/.test(f.kind) ? button("识别页面表格", "tabulate") + button("重新 OCR 本页", "rescan") : ""}` : ""}
+ <div id="tables">${meta.tables
+   .filter((t) => f.kind === "docx" || t.page === page)
+   .map((t) => grid(t.grid))
+   .join("")}</div>
+ ${meta.images.length ? `<details><summary>内嵌图片 · ${meta.images.length}</summary>${meta.images.map((_, i) => `<img loading="lazy" src="${media("embedded", i + 1)}">`).join("")}</details>` : ""}
+ <div id="cropper" hidden><p>拖框选择题图，或按打印布局分格。先核对页码，选区只保留图像。</p>
+ <div id="imgwrap"><canvas id="canvas"></canvas></div><input id="rows" type="number" value="2" min="1" max="8"> 行 × <input id="cols" type="number" value="1" min="1" max="8"> 列 ${button("生成分格", "split")}<div id="cells"></div>
+ <img id="clip"><div><button id="ocr">选区 OCR 与网格</button><select id="vision"><option value="graph">自动机与流程图</option><option value="tree">思维导图与语法树</option><option value="formula">公式转 LaTeX</option><option value="table">表格转 Markdown</option></select><button id="interpret">本地视觉解读</button></div><br>${button("复制选区", "copy")}${button("下载 PNG", "png")}${button("取消选区", "clear")}</div>
+ <h3>文字校对</h3><p id="cue">${r.ocr ? "OCR 低置信行：" + r.uncertain + "。箭头、上下标和空串 ε 需核对。" : "修改只写入课程副本，不覆盖原文件。"}</p>
+ <textarea id="text">${h(r.text)}</textarea>
+ ${button("保存校对", "edit")}${button("按位置看层级", "tree")}${button("整理特殊符号", "symbols")}
+ <pre id="lines"></pre>
+ <h3>整理为题目或知识卡</h3><select id="questions"></select>
+ <textarea id="question" placeholder="题干或摘录，保存前核对配图"></textarea>
+ <input id="answer" placeholder="已公布的参考答案，不确定则留空"><input id="mine" placeholder="我的历史答案"><input id="comment" placeholder="教师批语、解析">
+ <button id="card">加入知识卡</button><button id="exam">加入题库</button><p id="saved"></p>`;
+  if ($("physical"))
+    $("physical").onchange = () => {
+      cut = null;
+      $("cropper").hidden = true;
+      $("tables").innerHTML = "";
+    };
+  $("page").onchange = (e) => run(() => openFile(id, +e.target.value));
+  $("prev").onclick = () => run(() => openFile(id, Math.max(0, idx - 1)));
+  $("next").onclick = () => run(() => openFile(id, idx + 1));
+  $("text").onchange = prepare;
+  $("edit").onclick = () =>
+    run(() => manage("edit", { text: $("text").value }));
+  $("tree").onclick = () => {
+    $("lines").textContent =
+      meta.boxes
+        .map(
+          ([x, y, t, p]) =>
+            "  ".repeat(Math.min(12, Math.floor(x / 130))) +
+            (p < 0.84 ? "? " : "") +
+            t,
+        )
+        .join("\n") || "当前资料无 OCR 坐标。缩进仅表示横向位置。";
+  };
+  $("symbols").onclick = () => {
+    $("text").value = $("text")
+      .value.replace(/[-—]\s*[>»]/g, "→")
+      .replace(/\s*→\s*/g, " → ");
+    $("cue").textContent = "已整理疑似箭头，请对照原图后再保存。";
+  };
+  cut = null;
+  if (visual) {
+    $("render").onclick = () => run(render);
+    if ($("tabulate")) {
+      $("tabulate").onclick = () =>
+        run(async () => {
+          $("tables").innerHTML =
+            (await api(media("tables", physical()))).map(grid).join("") ||
+            "未检测到原生表格。可框选保留原图。";
+        });
+      $("rescan").onclick = () =>
+        run(async () => {
+          const row = await api(media("rescan", physical()));
+          $("text").value = row.text;
+          $("cue").textContent =
+            "新识别结果，待核对后保存。低置信行：" + row.uncertain;
+          prepare();
+        });
+    }
+  }
+  prepare();
+  for (let [id, type] of [
+    ["card", "知识卡"],
+    ["exam", "题目"],
+  ])
+    $(id).onclick = () =>
+      run(async () => {
+        await manage("card", {
+          type,
+          text: $("question").value,
+          answer: $("answer").value,
+          mine: $("mine").value,
+          comment: $("comment").value,
+          physical: $("physical") ? physical() : null,
+          image: cut?.toDataURL(),
+        });
+        $("saved").textContent = "已保存至下方摘录与题库";
+      });
+}
+
+function prepare() {
+  const parts = $("text")
+    .value.split(/\n(?=\s*\d{1,3}\s*[.、，．)）])/)
+    .filter((x) => x.trim());
+  $("questions").innerHTML = parts
+    .map((p, i) => `<option value="${i}">${h(p.slice(0, 48))}</option>`)
+    .join("");
+  $("questions").onchange = () => {
+    let raw = parts[+$("questions").value] || "";
+    let mine = raw.match(/(?:我的答案|我的作答|学生答案)[：: ]*([^\n]*)/)?.[1];
+    let answer =
+      raw.match(/(?:正确答案|参考答案|标准答案|^答案)[：: ]*([^\n]*)/m)?.[1] ||
+      raw.match(/[（(]\s*([A-D]{1,4})\s*[)）]/i)?.[1] ||
+      raw.match(/[：:]\s*([A-D]{1,4})\s*(?:\n|$)/)?.[1];
+    $("question").value = raw
+      .split(
+        /我的答案|我的作答|学生答案|正确答案|参考答案|标准答案|教师批语|答案解析|解析[:：]|\n答案[:：]/,
+      )[0]
+      .replace(/[（(]\s*[A-D]{1,4}\s*[)）]/, "（ ）")
+      .replace(/[：:]\s*[A-D]{1,4}\s*(?=\n|$)/, "：");
+    $("answer").value = answer || "";
+    $("mine").value = mine || "";
+    $("comment").value =
+      raw.match(/(?:教师批语|解析)[：: ]*([\s\S]*)/)?.[1] || "";
+  };
+  $("questions").onchange();
+}
+async function inspect(task) {
+  const box = cut || $("canvas");
+  let scaled = box;
+  if (task !== "ocr" && Math.max(box.width, box.height) > 1280) {
+    const scale = 1280 / Math.max(box.width, box.height);
+    scaled = document.createElement("canvas");
+    scaled.width = box.width * scale;
+    scaled.height = box.height * scale;
+    scaled.getContext("2d").drawImage(box, 0, 0, scaled.width, scaled.height);
+  }
+  const pic = scaled.toDataURL();
+  $("cue").textContent = "正在分析图片…";
+  const result = await api("/api/action", {
+    course: c.id,
+    version: c.version,
+    action: task === "ocr" ? "region" : "vision",
+    task,
+    image: pic,
+  });
+  $("cue").textContent = result.model
+    ? "视觉解读 · " + result.model + "，请对照原图"
+    : "选区 OCR，低置信行 " + result.uncertain + "，请校对";
+  $("lines").textContent = result.text;
+  if (result.grid?.length) $("tables").innerHTML = grid(result.grid);
+  $("question").value = result.text;
+  for (let field of ["mine", "answer", "comment"]) $(field).value = "";
+}
+function physical() {
+  return Number($("physical").value);
+}
+async function render() {
+  const blob = await api(media("render", physical()));
+  $("ocr").onclick = () => run(() => inspect("ocr"));
+  $("interpret").onclick = () => run(() => inspect($("vision").value));
+  image?.close();
+  image = await createImageBitmap(blob);
+  cut = null;
+  const canvas = $("canvas"),
+    ctx = canvas.getContext("2d");
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const draw = () => ctx.drawImage(image, 0, 0);
+  $("cropper").hidden = false;
+  $("cells").replaceChildren();
+  draw();
+  let start;
+  function point(e) {
+    let r = canvas.getBoundingClientRect();
+    return [
+      Math.round(
+        canvas.width * Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)),
+      ),
+      Math.round(
+        canvas.height *
+          Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)),
+      ),
+    ];
+  }
+  function crop(x, y, w, h) {
+    if (w < 5 || h < 5) return;
+    cut = document.createElement("canvas");
+    cut.width = w;
+    cut.height = h;
+    cut.getContext("2d").drawImage(image, x, y, w, h, 0, 0, w, h);
+    $("clip").src = cut.toDataURL();
+    draw();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = "#3fa76a";
+    ctx.strokeRect(x, y, w, h);
+  }
+  canvas.onpointerdown = (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    start = point(e);
+  };
+  canvas.onpointermove = (e) => {
+    if (start) {
+      const [x, y] = point(e);
+      draw();
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = "#3fa76a";
+      ctx.strokeRect(...start, x - start[0], y - start[1]);
+    }
+  };
+  canvas.onpointerup = (e) => {
+    if (!start) return;
+    const [x, y] = point(e),
+      [a, b] = start;
+    crop(Math.min(x, a), Math.min(y, b), Math.abs(x - a), Math.abs(y - b));
+    start = null;
+  };
+  canvas.onpointercancel = () => {
+    start = null;
+    draw();
+  };
+  $("split").onclick = () => {
+    const rows = +$("rows").value,
+      cols = +$("cols").value;
+    if (![rows, cols].every((v) => Number.isInteger(v) && v >= 1 && v <= 8))
+      return alert("行列为 1 至 8 的整数");
+    $("cells").replaceChildren();
+    for (let i = 0; i < rows * cols; i++) {
+      const b = document.createElement("button");
+      b.textContent = "第 " + (i + 1) + " 格";
+      b.onclick = () =>
+        crop(
+          ((i % cols) * image.width) / cols,
+          (Math.floor(i / cols) * image.height) / rows,
+          image.width / cols,
+          image.height / rows,
+        );
+      $("cells").append(b);
+    }
+  };
+  $("copy").onclick = async () => {
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          "image/png": new Promise((r) => (cut || canvas).toBlob(r)),
+        }),
+      ]);
+      $("cue").textContent = "已复制";
+    } catch {
+      alert("未允许复制，请下载 PNG");
+    }
+  };
+  $("png").onclick = () => {
+    let a = document.createElement("a");
+    a.download = f.name + "-p" + physical() + ".png";
+    a.href = (cut || canvas).toDataURL();
+    a.click();
+  };
+  $("clear").onclick = () => {
+    draw();
+    cut = null;
+    $("clip").removeAttribute("src");
+  };
+  $("clear").onclick();
+}
+function receiveBlocks(text) {
+  return String(text || "")
+    .replace(/\r\n?/g, "\n")
+    .split(/\n{2,}/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+function receiveCleanTitle(value) {
+  return String(value || "")
+    .replace(
+      /(?:姓名|学号|账号|帐号|用户名|用户ID|登录名|工号|手机号|手机|电话|邮箱|email|student[ _-]?id|user[ _-]?id|username|login)\s*(?:[:：]\s*|\s+)[A-Za-z0-9_\-@.\u4e00-\u9fa5·]{2,20}/gi,
+      "",
+    )
+    .replace(
+      /(?:cookie|session(?:id)?|token|ticket|signature|authorization|password|passwd)\s*[:=]\s*[^\s,;，；]{3,}/gi,
+      "",
+    )
+    .replace(/^[\s\-–—|·:：]+|[\s\-–—|·:：]+$/g, "")
+    .trim();
+}
+function receiveFileName(p) {
+  const safe =
+    receiveCleanTitle(p.title).replace(/[\\/:*?"<>|]/g, "_").slice(0, 60) ||
+    "采集资料";
+  return (p.platform || "采集") + "-" + safe + ".bspot";
+}
+function receiveDisplayUrl(value) {
+  if (typeof value !== "string" || !value.trim()) return "";
+  try {
+    const u = new URL(value);
+    if (!/^https?:$/.test(u.protocol)) return "";
+    return u.origin + u.pathname.replace(/;[^/]*/g, "");
+  } catch {
+    return "";
+  }
+}
+function syncReceiveFields() {
+  const existing = !!$("recvCourse").value;
+  $("recvName").hidden = existing;
+  $("recvScope").hidden = existing;
+  if (!existing && !$("recvName").value.trim() && recvPacket)
+    $("recvName").value = String(recvPacket.title || "采集资料").slice(0, 80);
+}
+async function loadReceiveCourses(selected = "") {
+  let list = { courses: [] };
+  try {
+    list = await api("/api/list");
+  } catch {}
+  $("recvCourse").innerHTML =
+    '<option value="">＋ 新建课程</option>' +
+    (list.courses || [])
+      .map((x) => `<option value="${h(x.id)}">${h(x.name)}</option>`)
+      .join("");
+  $("recvCourse").value =
+    selected && [...$("recvCourse").options].some((o) => o.value === selected)
+      ? selected
+      : "";
+  syncReceiveFields();
+}
+function showReceive() {
+  const p = recvPacket;
+  const blocks = receiveBlocks(p.text);
+  const images = Array.isArray(p.images) ? p.images : [];
+  const missingItems = Array.isArray(p.missingItems) ? p.missingItems : [];
+  const missing = Math.max(Number(p.missing) || 0, missingItems.length);
+  const shownTitle = receiveCleanTitle(p.title) || "未命名";
+  $("receive").hidden = false;
+  $("recvMeta").textContent = [
+    p.platform || "未知来源",
+    shownTitle,
+    "版本 v" + (p.version || 1),
+    p.seq ? "序号 " + p.seq : "",
+    p.collectedAt ? "采集于 " + p.collectedAt : "",
+    receiveDisplayUrl(p.url),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  $("recvSummary").textContent =
+    "题数 " + blocks.length + " · 图片 " + images.length + " · 缺失 " + missing;
+  $("recvMissing").replaceChildren(
+    ...missingItems.map((s) => {
+      const li = document.createElement("li");
+      li.textContent = s;
+      return li;
+    }),
+  );
+  $("recvMissing").hidden = !missingItems.length;
+  $("recvName").value = (receiveCleanTitle(p.title) || "采集资料").slice(0, 80);
+  $("recvStatus").textContent =
+    "传输完成：已收到采集包。请选择课程后点击「导入到课程」写入资料库。";
+  loadReceiveCourses("");
+  $("receive").scrollIntoView({ block: "start" });
+}
+window.bspotReceive = (packet) => {
+  try {
+    if (!packet || typeof packet !== "object" || Array.isArray(packet))
+      throw Error("采集包格式错误");
+    if (!["学习通", "雨课堂"].includes(packet.platform))
+      throw Error("采集包平台无效");
+    if (typeof packet.text !== "string" || !packet.text.trim())
+      throw Error("采集包正文为空");
+    if (packet.images !== undefined && !Array.isArray(packet.images))
+      throw Error("采集包图片字段无效");
+    recvPacket = packet;
+    showReceive();
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+};
+function importReceived() {
+  if (recvBusy || !recvPacket) return;
+  const p = recvPacket;
+  const targetId = $("recvCourse").value;
+  const newName = $("recvName").value.trim();
+  if (!targetId && !newName) {
+    $("recvStatus").textContent = "写入失败：请填写课程名或选择已有课程。";
+    return;
+  }
+  recvBusy = true;
+  $("recvImport").disabled = true;
+  $("recvStatus").textContent = "正在传输并写入资料库…";
+  (async () => {
+    let before = null,
+      name = newName,
+      scope = $("recvScope").value.trim().slice(0, 500);
+    if (targetId) {
+      const current = await api("/api/course?id=" + encodeURIComponent(targetId));
+      if (!current) throw Error("课程不存在，请刷新后重试");
+      before = current;
+      name = current.name;
+      scope = current.scope || "";
+    }
+    const form = new FormData();
+    form.set("name", String(name).slice(0, 90));
+    form.set("scope", scope);
+    form.set("source", p.platform);
+    const filename = receiveFileName(p);
+    form.append(
+      "files",
+      new File([JSON.stringify(p)], filename, { type: "application/json" }),
+    );
+    form.set("paths", JSON.stringify([filename]));
+    if (targetId) {
+      form.set("course", targetId);
+      form.set("version", String(before.version));
+    }
+    await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/upload");
+      xhr.upload.onload = () => {
+        $("recvStatus").textContent = "传输完成，正在写入资料库…";
+      };
+      xhr.onload = async () => {
+        try {
+          let data = {};
+          try {
+            data = JSON.parse(xhr.responseText);
+          } catch {}
+          if (xhr.status !== 200 || data.error) {
+            reject(Error(data.error || "HTTP " + xhr.status));
+            return;
+          }
+          const beforeCount = before?.files?.length || 0;
+          const added = (data.files || []).slice(beforeCount);
+          const failed = added.find((x) => x.kind === "bspot" && x.failed);
+          if (failed) {
+            try {
+              await init(data.id);
+            } catch {}
+            $("recvStatus").textContent =
+              "写入失败：采集包被拒绝（" +
+              (failed.warnings || []).join("；") +
+              "）";
+            resolve();
+            return;
+          }
+          const questions = added
+            .filter((x) => x.kind === "bspot" && !x.duplicate && !x.failed)
+            .reduce((n, x) => n + (x.parts || 0), 0);
+          const images = added.filter(
+            (x) =>
+              /^(png|jpe?g|webp)$/.test(x.kind || "") &&
+              !x.duplicate &&
+              !x.failed,
+          ).length;
+          const message =
+            questions > 0
+              ? "写入完成：新增 " +
+                questions +
+                " 题、" +
+                images +
+                " 张图片。"
+              : "写入完成：资料库已有相同内容，新增 0 题。";
+          await init(data.id);
+          $("recvStatus").textContent = message;
+          resolve();
+        } catch (e) {
+          reject(e);
+        }
+      };
+      xhr.onerror = () => reject(Error("无法连接本机服务"));
+      xhr.ontimeout = () => reject(Error("写入超时"));
+      xhr.send(form);
+    });
+  })()
+    .catch((e) => {
+      $("recvStatus").textContent =
+        "写入失败：" + e.message + "，可重试。";
+    })
+    .finally(() => {
+      recvBusy = false;
+      $("recvImport").disabled = false;
+    });
+}
+$("recvCourse").onchange = syncReceiveFields;
+$("recvImport").onclick = importReceived;
+$("recvCancel").onclick = () => {
+  if (recvBusy) return;
+  recvPacket = null;
+  $("receive").hidden = true;
+  $("recvMissing").replaceChildren();
+  $("recvStatus").textContent = "";
+};
+run(async () => {
+  let params = new URLSearchParams(location.search);
+  await init(params.get("id"));
+  if (c && params.get("file"))
+    await openFile(params.get("file"), Number(params.get("part")) || 0);
+});

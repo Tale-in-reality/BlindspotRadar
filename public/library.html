@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>资料中心 · 盲点雷达</title
+  ><link rel="stylesheet" href="/style.css" /><link
+    rel="stylesheet"
+    href="/library.css"
+  />
+  <header>
+    <div class="row">
+      <strong><i></i>资料中心</strong
+      ><select id="courses" aria-label="选择已有课程"></select
+      ><a id="home" href="/">返回课堂 →</a>
+    </div>
+  </header>
+  <main>
+    <section class="box">
+      <div class="row">
+        <h2 id="title">建立资料库</h2>
+        <small>本机处理 · PP-OCRv4</small>
+      </div>
+      <div id="newfields" class="cols">
+        <input id="course" placeholder="新课程名称" /><input
+          id="range"
+          placeholder="考试范围，例如第1–4章"
+        />
+      </div>
+      <div class="row">
+        <select id="source" aria-label="资料来源">
+          <option>本地</option>
+          <option>学习通</option>
+          <option>雨课堂</option>
+        </select>
+        <label class="file"
+          >选择文件<input id="files" multiple type="file" /></label
+        ><label class="file"
+          >选择文件夹<input id="folder" type="file" webkitdirectory multiple
+        /></label>
+        <button id="upload">导入资料</button>
+      </div>
+      <p>
+        支持 PDF、PPT、Word、TXT、MD、图片、ZIP 和采集包。也可以按 Ctrl + V
+        粘贴截图。单份最多 50 MB，每批最多 20 份，自动分批；ZIP 展开一层。
+      </p>
+      <details>
+        <summary>学习通与雨课堂怎么导入？</summary>
+        <p>
+          在浏览器扩展管理页开启开发者模式，加载项目中的 extension
+          文件夹。登录后打开已公布的作业或课程，展开解析，点击扩展图标，预览题数、图片数和缺失项后，可「保存采集包」并在下方选择
+          .bspot 文件导入，或点「直送到资料中心」在本页选择课程后导入。只采当前可见内容，不读取登录信息。不能完整显示时，改用长截图。雨课堂课件优先从学习日志打印为
+          PDF，多联版在下方按行列拆页。
+        </p>
+      </details>
+      <div id="pending"></div>
+      <progress id="progress" hidden></progress>
+      <div id="status" role="status"></div>
+    </section>
+    <section class="box" id="receive" hidden>
+      <div class="row">
+        <h2>收到采集包</h2>
+        <small id="recvMeta"></small>
+      </div>
+      <p id="recvSummary"></p>
+      <ul id="recvMissing" class="receive-missing" hidden></ul>
+      <div class="row">
+        <select id="recvCourse" aria-label="选择目标课程"></select>
+        <input id="recvName" placeholder="新课程名称" />
+        <input id="recvScope" placeholder="考试范围（新建课程可用）" />
+        <button id="recvImport">导入到课程</button>
+        <button id="recvCancel" class="ghost">取消</button>
+      </div>
+      <p id="recvStatus" role="status"></p>
+    </section>
+    <div id="quality"></div>
+    <details>
+      <summary>质量报告 · 重复、缺页、乱码及 OCR 复核</summary>
+      <ul class="scroll" id="issues"></ul>
+    </details>
+    <section id="workspace" hidden>
+      <aside class="box">
+        <input id="filter" placeholder="搜索文件名或来源" />
+        <div id="catalog"></div>
+      </aside>
+      <div>
+        <section class="box" id="reader">
+          选择左侧文件，查看原页并校对。
+        </section>
+        <section class="box">
+          <h3>摘录与题库</h3>
+          <div id="clips"></div>
+        </section>
+      </div>
+    </section>
+  </main>
+  <script src="/library.js"></script>
+</html>
