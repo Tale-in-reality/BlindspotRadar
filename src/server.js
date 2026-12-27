@@ -30,7 +30,8 @@ import {
   changeRules,
   overrideRank,
 } from "./topics.js";
-import { matches } from "./questions.js";
+import { reviewQueue } from "./review.js";
+import { matches, invalidPool } from "./questions.js";
 import { paperEvidence, isolation, methodSources } from "./papers.js";
 import { homework, linkAnswer } from "./homework.js";
 import { labs } from "./labs.js";
@@ -73,8 +74,8 @@ function read(id) {
         "null",
     ),
   );
-  if (course && course.studySchema < 6) {
-    if (course.studySchema < 5) rebuild(course);
+  if (course && course.studySchema < 7) {
+    if (course.studySchema < 5 || course.files.some(f=>f.results?.some(r=>r.question?.partial || r.question?.missing?.length))) rebuild(course);
     else {
       // Recheck cached methods without reparsing or renumbering existing pages.
       for (const [id,l] of Object.entries(course.lessons)) {
@@ -84,8 +85,14 @@ function read(id) {
         if (course.active===Number(id)) course.active=null;
       }
     }
+    for(const [id,l] of Object.entries(course.lessons)){
+      if(l.questions?.length && invalidPool(l)){
+        delete course.lessons[id];
+        if(course.active===Number(id))course.active=null;
+      }
+    }
     refreshPlan(course);
-    course.studySchema = 6;
+    course.studySchema = 7;
   }
   return course;
 }
@@ -156,6 +163,11 @@ function view(c, library = false, calculated, browse = false) {
   const papers = library ? undefined : paperEvidence(c);
   const originals = methodSources(papers || []);
   const visibleClips = c.clips?.filter(x => !hidden.has(x.file) && !blocked(JSON.stringify(x)));
+  const work=library?homework(c):undefined;
+  const clips=visibleClips?.map(x=>{
+    const row=c.files.find(f=>f.id===x.file)?.results[x.index];
+    return {...x,stale:row?.loc!==x.loc||(row?.revisions?.length||0)!==(x.revision||0)};
+  });
   const validRefs = new Set(c.pages.filter((p) => p.on).map(revision));
   return {
     id: c.id,
@@ -175,7 +187,8 @@ function view(c, library = false, calculated, browse = false) {
     papers,
     canUndoLabels: Boolean(c.labelUndo?.length),
     priority: priorityRules(c),
-    homework: library ? homework(c) : undefined,
+    homework: work,
+    reviewQueue:library?reviewQueue(c,work,clips):undefined,
     labs: library ? labs(c) : undefined,
     topics:topics.map(t=>{
       const pages=new Set(t.refs.map(r=>r.id));
@@ -201,15 +214,7 @@ function view(c, library = false, calculated, browse = false) {
         valid: !!x.source && validRefs.has(x.source.revision),
       })),
     hiddenClips: library ? (c.clips?.length || 0) - (visibleClips?.length || 0) : undefined,
-    clips: visibleClips?.map((x) => {
-        const row = c.files.find((f) => f.id === x.file)?.results[x.index];
-        return {
-          ...x,
-          stale:
-            row?.loc !== x.loc ||
-            (row?.revisions?.length || 0) !== (x.revision || 0),
-        };
-      }),
+    clips,
     files: c.files.map(({ results, originalResults, ...f }) => ({
       ...f,
       report: importReport({ ...f, results }),
@@ -279,7 +284,7 @@ async function upload(r) {
     : {
         id: randomUUID(),
         version: 0,
-        studySchema: 6,
+        studySchema: 7,
         name,
         scope,
         start,

@@ -1,4 +1,5 @@
 import { questionRecord, studyText } from "./assignment.js";
+import { pendingReview } from "./scope.js";
 import { hash } from "./questions.js";
 import { roleOf } from "./topics.js";
 import { isolation } from "./papers.js";
@@ -165,13 +166,32 @@ export function homework(c) {
         ]
       : [];
     const candidates = [...direct, ...(group ? keys.get(group) || [] : [])];
+    const sources = [...q.refs, ...candidates.flatMap((a) => a.refs)];
+    const sourceRows = sources.map((r) => byId.get(r.file)?.results[r.part]);
+    const unsafe = sourceRows.some(
+      (row) => !row || pendingReview(row) || !row.text?.trim(),
+    );
+    const fingerprint = hash(
+      q.id,
+      candidates.map((a) => a.id).sort(),
+      sourceRows.map((row) => [
+        row?.loc,
+        row?.revisions?.length || 0,
+        row?.checked || false,
+      ]),
+    );
     const possible = new Set(candidates.map((x) => normalize(x.answer)));
     const selected = c.answerLinks?.[q.id];
-    const chosen = candidates.find((x) => x.id === selected);
+    const latest = c.answerChecks?.[q.id];
+    const chosen =
+      !unsafe && (!latest || latest === fingerprint)
+        ? candidates.find((x) => x.id === selected)
+        : undefined;
     const ambiguous =
       group && qs.get(group).length > 1 && candidates.length > direct.length;
-    const status =
-      selected === null
+    const status = unsafe
+      ? "原文待校对"
+      : selected === null
         ? "已解绑"
         : chosen
           ? "已确认"
@@ -185,13 +205,25 @@ export function homework(c) {
                   ? "待确认"
                   : "暂无答案";
     const { answer, ...rest } = q;
-    return { ...rest, status, confirmed: chosen?.id, candidates };
+    return {
+      ...rest,
+      status,
+      confirmed: chosen?.id,
+      candidates,
+      unsafe,
+      fingerprint,
+    };
   });
 }
 export function linkAnswer(c, id, choice) {
   const q = homework(c).find((x) => x.id === id);
+  if (q?.unsafe && choice !== null)
+    throw Error("题干或参考答案待校对，请先核对原文");
   if (!q || (choice !== null && !q.candidates.some((x) => x.id === choice)))
     throw Error("答案或题目来源已变化，请重新核对");
   c.answerLinks ??= {};
+  c.answerChecks ??= {};
+  if (choice === null) delete c.answerChecks[id];
+  else c.answerChecks[id] = q.fingerprint;
   c.answerLinks[id] = choice;
 }

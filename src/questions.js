@@ -54,9 +54,38 @@ export function reservedKeys(files) {
 
 export function availableLesson(c, p) {
   const lesson = local(p);
-  if (!lesson || !c?.reserved?.length) return lesson;
+  if (!lesson || p.unverified || invalidPool(lesson)) return null;
+  if (!c?.reserved?.length) return lesson;
   const allowed = (q) => !c.reserved.includes(questionKey(q));
   lesson.questions = lesson.questions.filter(allowed);
   if (!allowed(lesson.example)) lesson.example = lesson.questions.shift();
   return lesson.questions.length ? lesson : null;
+}
+
+// A structural gate, not a claim of mathematical or semantic correctness.
+export function invalidPool(lesson) {
+  const keys = new Map();
+  const validText = (x) => typeof x === "string" && !!x.trim();
+  if (!Array.isArray(lesson?.questions) || !lesson.questions.length)
+    return "缺少可用练习";
+  for (const q of [lesson.example, ...lesson.questions]) {
+    if (!validText(q?.prompt) || q.unverified) return "题干为空或尚未校验";
+    if (
+      !Array.isArray(q.fields) ||
+      !q.fields.length ||
+      ![q.fields, q.answers, q.steps].every(
+        (a) =>
+          Array.isArray(a) &&
+          a.length === q.fields.length &&
+          a.every(validText),
+      ) ||
+      q.answers.some((x) => x.length > 300)
+    )
+      return "填空、答案或解题步骤不完整";
+    const key = questionKey(q),
+      value = JSON.stringify(q.answers);
+    if (keys.has(key) && keys.get(key) !== value) return "相同题干对应不同答案";
+    keys.set(key, value);
+  }
+  return null;
 }

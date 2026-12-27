@@ -225,8 +225,11 @@ async function init(id) {
 function renderEvidence(openId) {
   const root = $("evidence"),
     items = c.homework || [],
+    review = c.reviewQueue || [],
     labs = c.labs || [];
-  if (!items.length && !labs.length) {
+  const keepOpen = openId && root.querySelector("#reviewList")?.open;
+  const kind = (openId && $("reviewKind")?.value) || "";
+  if (!items.length && !labs.length && !review.length) {
     root.hidden = true;
     root.innerHTML = "";
     return;
@@ -254,7 +257,7 @@ function renderEvidence(openId) {
     .map(
       (
         q,
-      ) => `<details data-review="${q.confirmed?"done":"pending"}" ${q.id === openId ? "open" : ""}><summary>${h(q.name)} · ${q.number ? "第 " + h(q.number) + " 题" : "题号待核对"} · ${h(q.status)}</summary>
+      ) => `<details data-review-id="${h(q.id)}" data-review="${q.confirmed?"done":"pending"}" ${q.id === openId ? "open" : ""}><summary>${h(q.name)} · ${q.number ? "第 " + h(q.number) + " 题" : "题号待核对"} · ${h(q.status)}</summary>
     <pre>${h(q.stem)}</pre>${q.refs.map(source).join("")}
     ${q.mine ? "<p>我的作答　" + h(q.mine) + "</p>" : ""}${q.comment ? "<p>批注　" + h(q.comment) + "</p>" : ""}
     ${q.candidates
@@ -262,13 +265,17 @@ function renderEvidence(openId) {
         (
           a,
         ) => `<article><small>${h(a.name)}</small><pre>${h(a.answer)}</pre>${a.refs.map(source).join("")}
-    ${a.id === q.confirmed ? "<strong>已选用</strong>" : `<button class="ghost" data-question="${q.id}" data-choice="${a.id}">确认此答案</button>`}</article>`,
+    ${q.unsafe ? "<strong>请先校对题干和答案来源</strong>" : a.id === q.confirmed ? "<strong>已选用</strong>" : `<button class="ghost" data-question="${q.id}" data-choice="${a.id}">确认此答案</button>`}</article>`,
       )
       .join("")}
     ${q.candidates.length ? `<button class="link" data-question="${q.id}">解除关联</button>` : ""}</details>`,
     )
     .join("");
   root.innerHTML =
+    `<details id="reviewList" ${keepOpen?"open":""}><summary>统一待复核 · ${review.length} 项</summary>
+      <p>先核对原件再保存校对。选择参考答案仅供复习，原题不会因此成为判分题。缺图时请补齐资料。</p>
+      <label>筛选问题 <select id="reviewKind"><option value="">全部问题</option>${["原文校对","题目核对","答案冲突","练习校验"].map(k=>`<option ${k===kind?"selected":""}>${k}</option>`).join("")}</select></label>
+      <div class="scroll" id="reviewEntries"></div></details>`+
     (labs.length
       ? `<details><summary>实验记录 · ${labs.length} 份</summary>${labList}</details>`
       : "") +
@@ -278,6 +285,13 @@ function renderEvidence(openId) {
      <p>同组同题号的答案只列为候选。请先核对来源，确认结果仅供复习，不参与自动判分。</p>${questions}</details>`
       : "");
   const queue=$("reviewQueue");
+  const filter=$("reviewKind");
+  filter.onchange=()=>{
+    $("reviewEntries").innerHTML=review.filter(r=>!filter.value||r.kind===filter.value).map(r=>
+      `<p>${h(r.kind)} · ${h(r.reason)} · ${h(r.name)} ${source(r)}
+      ${r.question?`<button class="ghost" data-open-review="${h(r.question)}">查看题目</button>`:""}</p>`).join("")||"<p>此类暂无待复核项。</p>";
+  };
+  filter.onchange();
   if (queue) queue.onchange=()=>{
     for(const row of root.querySelectorAll('[data-review="done"]')) row.hidden=queue.checked;
   };
@@ -353,6 +367,16 @@ function catalog() {
 const media = (op, page = 1, id = f.id) =>
   "/api/media?course=" + c.id + "&id=" + id + "&op=" + op + "&page=" + page;
 document.onclick = (e) => {
+  const jump=e.target.closest("[data-open-review]");
+  if(jump){
+    const target=$("evidence").querySelector('[data-review-id="'+CSS.escape(jump.dataset.openReview)+'"]');
+    if(target){
+      target.parentElement.open=true;
+      target.open=true;
+      target.scrollIntoView({block:"center"});
+    }
+    return;
+  }
   const action = e.target.closest("[data-question]");
   if (action)
     return run(async () => {

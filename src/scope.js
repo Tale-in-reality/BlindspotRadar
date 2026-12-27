@@ -1,7 +1,8 @@
 import { studyText } from "./assignment.js";
 import { detect } from "./methods.js";
 export function pendingReview(row) {
-  return !row.checked && (!!row.ocr || !!row.error || /�|□{2,}/.test(row.text));
+  return !row.checked && (!!row.ocr || !!row.error || /�|□{2,}/.test(row.text) ||
+    !!row.question?.partial || !!row.question?.missing?.length);
 }
 
 export function importReport(file) {
