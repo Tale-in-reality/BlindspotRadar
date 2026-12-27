@@ -114,12 +114,15 @@ function show(next) {
     const item = sessionStorage.getItem(draftId());
     const saved = item ? JSON.parse(item) : c.lesson;
     $("#answer [name=confidence]").value = saved.confidence || "0";
+    $("#answer [name=reason]").value = saved.reason ?? c.lesson.reason ?? "";
+    showReasonPrompt();
     document
       .querySelectorAll("#answer [name=answers]")
       .forEach((field, i) => (field.value = saved.draft[i] ?? ""));
     if (
       item &&
       (JSON.stringify(saved.draft) !== JSON.stringify(c.lesson.draft) ||
+        (saved.reason||"") !== (c.lesson.reason||"") ||
         saved.confidence !== (c.lesson.confidence || 0))
     )
       background({ ...draft(), action: "draft" });
@@ -248,6 +251,36 @@ function notationView(notes) {
       ${n.total>n.refs.length ? "<em>共 "+n.total+" 处，列出前 10 处。</em>" : ""}
     </details>`).join("")}</section>`;
 }
+function showReasonPrompt(){
+  const confidence=+$("#answer [name=confidence]").value;
+  $("#reasonPrompt").textContent = confidence >= 3 ? "哪条条件让你有把握？" : confidence ? "最不确定的是哪一步？" : "写下你的判断依据";
+}
+function reflectionSummary(r) {
+  const s=r.reflection;
+  const reason=r.reasoning?.reason;
+  return (reason ? `<p>提交或查看解析前的理由　${h(reason)}</p>` : "") + (!s?"":`<div class="part">
+    <p>我的复述　${h(s.text)}</p><em>${h(s.coverage)}</em>
+    ${s.followup?`<p>AI 追问　${h(s.followup)}</p>${s.reply?`<p>我的回应　${h(s.reply)}</p>`:""}`:s.fallback?"<p>模型未返回可用追问，继续使用本地题。</p>":""}
+    ${s.turns.map(t=>`<p><b>${h(t.type)} · ${t.pass?"判断正确":"再想想"}</b>　${h(t.question)}</p>
+      <p>我选了「${h(t.choice)}」，理由是「${h(t.text)}」</p><p>${h(t.why)}</p>`).join("")}
+    ${s.summary?`<p class="tip">${h(s.summary)}</p><b>${s.validation?(s.validation.correct?"后续独立新题答对":"后续独立新题仍需补习"):"待有把握地独立完成同一段的新题"}</b>`:""}
+  </div>`);
+}
+function reflectionPanel(l){
+  const r=l.result,s=r.reflection;
+  if(!l.reflectPrompt)return reflectionSummary(r);
+  return `<details class="reflect" ${s?"open":""}><summary>反向课堂 · 讲给我听</summary>
+    <p>${h(l.reflectPrompt)}</p>${reflectionSummary(r)}
+    ${s?.summary?"":`<form id="reflect">
+      ${s?.followup && !s.turns.length?'<label>回应 AI 追问（选填，仅保存在本机）<textarea name="reply" rows="2" maxlength="600"></textarea></label>':""}
+      ${s?`<h3>${h(s.next.type)}</h3><p>${h(s.next.question)}</p>
+      ${s.next.choices.map((x,i)=>`<label><input type="radio" name="choice" required value="${i}"> ${h(x)}</label>`).join("")}`:""}
+      <label>${s?"说说你为什么这样判断":"用自己的话讲一遍"}<textarea rows="3" name="text" required maxlength="600"></textarea></label>
+      ${!s&&list.ai?'<label><input type="checkbox" name="ai"> 额外请 AI 追问。会把本次复述和讲解主题发送到已配置的模型，请勿填写隐私信息。</label>':""}
+      <div class="row"><button>${s?"提交判断和理由":"开始追问"}</button><em>只核对选项。复述和追问不改变成绩。</em></div>
+    </form>`}
+  </details>`;
+}
 function learn() {
   const l = c.lesson,
     p = c.pages?.[c.active],
@@ -288,6 +321,7 @@ function learn() {
     ${l.canSwap ? btn("换一道未见题","swapUnseen","","ghost") : ""}
     <form id="answer"><div class="cols">${q.fields.map((f, i) => `<label>${h(f)}<input required name="answers" maxlength="300" autocomplete="off" value="${h(l.draft[i])}"></label>`).join("")}</div>
     <label>提交前有多大把握？ <select name="confidence"><option value="0">暂不记录</option><option value="1">完全靠猜</option><option value="2">不太确定</option><option value="3">比较确定</option><option value="4">非常确定</option></select></label>
+    <label><span id="reasonPrompt"></span>（可选）<textarea rows="2" name="reason" maxlength="300" ${l.solution?"readonly":""}></textarea></label>
     ${l.planned ? '<label>本题实际用时（分钟）<input type="number" name="minutes" min="1" max="1440" placeholder="留空按打开题目至提交计时，含离开时间"></label>' : ""}
     <div class="row practice-actions"><div>${!l.hints.length ? btn("看不懂题 · 第一步", "hint", "", "ghost") : l.hintsHidden ? btn("展开提示", "toggleHints", "", "ghost") : ""}${btn("回看讲义", "review", "", "link")}${l.solution ? "" : btn("查看本题解析", "solution", "", "link")}</div><button>提交答案 →</button></div></form>`;
   else {
@@ -298,6 +332,7 @@ function learn() {
       ${errors.map((e) => `<h3>${h(e.name)}：${h(e.given)} → ${h(e.answer)}</h3><p>${h(e.help)}</p>`).join("")}
       ${steps?.length ? `<details><summary>查看完整步骤</summary><ol>${(l.method === "cache" ? [...steps].reverse() : steps).map((t) => "<li>" + h(t) + "</li>").join("")}</ol></details>` : ""}</article>
       ${diagnosisPanel(l.result)}
+      ${reflectionPanel(l)}
       <p class="tip">${errors.length ? (confidence >= 3 ? "先核对自己选用的方法与适用条件，再做一题。" : "先回看出错的这一步，再独立换题验证。") : confidence === 2 && independent ? "答对但不太确定，先独立换题验证，不必重学整节。" : !independent || confidence === 1 ? "需要再用未见过的题目独立验证。" : l.result.delayed ? "本次间隔复测通过。" : c.exam && c.history.at(-1).at + 86400000 >= c.exam.exam ? "距考试不足一次完整的 24 小时间隔，考前无法完成延迟复测。" : "24 小时后可复测，具体安排请查看突击计划。"}</p>
       <div class="row">${(errors.length ? btn("补习错步并重做原题", "remedy", "", "ghost") : btn("回看讲义", "review", "", "ghost")) + btn("查看盲区", "radar", "", "link") + btn(!l.freshCount ? "新题已用完，重练旧题" : errors.length ? "已补习，换题验证 →" : "继续练习 →", "next")}</div>`;
   }
@@ -310,6 +345,7 @@ function draft() {
   const form = new FormData($("#answer"));
   return {
     draft: form.getAll("answers"),
+    reason: form.get("reason"),
     confidence: +form.get("confidence"),
     key: c.lesson.key,
   };
@@ -335,7 +371,7 @@ function historyView() {
       .reverse()
       .map(
         (r) =>
-          `<div class="part"><em>${new Date(r.at).toLocaleString()} · ${attemptLabel(r)}</em><h3>${h(r.title)} · ${!r.verified ? "未核验" : r.errors.length ? "需补习" : "正确"}</h3><p>${h(r.prompt)}</p>${r.source ? `<em>${h(r.source.name)} · ${h(r.source.loc)} · ${r.valid ? '<a href="/library?id=' + c.id + "&file=" + r.source.file + "&part=" + (r.source.part || 0) + '">核对原文</a> · ' : "来源已变化或不在范围 · "}${r.confidence ? ["", "猜测", "不确定", "比较确定", "非常确定"][r.confidence] : "把握未记录"} · ${Math.round(r.elapsed / 1000)} 秒</em><br>` : ""}${r.firstAnswers ? "首次填写：" + h(r.firstAnswers.join(" / ")) + "<br>" : ""}你的答案：${h(r.answers.join(" / "))}　参考：${h(r.correct.join(" / "))}${r.hintsUsed?.length?`<details><summary>用过的提示 · ${r.hintsUsed.length} 步</summary>${r.hintsUsed.map(x=>"<p>"+h(x.title)+" · "+h(x.text || "仅记录已查看，不展示答案")+"</p>").join("")}</details>`:""}${r.diagnosis?`<p>错步：${h(r.diagnosis.field)} · ${r.diagnosis.corrected?"自评":"推测"}：${h(r.diagnosis.corrected||r.diagnosis.cause)}。下一步：${h(r.diagnosis.advice)}</p>`:""}${r.errors.map((x) => `<p>${h(x.help)}</p>`).join("")}</div>`,
+          `<div class="part"><em>${new Date(r.at).toLocaleString()} · ${attemptLabel(r)}</em><h3>${h(r.title)} · ${!r.verified ? "未核验" : r.errors.length ? "需补习" : "正确"}</h3><p>${h(r.prompt)}</p>${r.source ? `<em>${h(r.source.name)} · ${h(r.source.loc)} · ${r.valid ? '<a href="/library?id=' + c.id + "&file=" + r.source.file + "&part=" + (r.source.part || 0) + '">核对原文</a> · ' : "来源已变化或不在范围 · "}${r.confidence ? ["", "猜测", "不确定", "比较确定", "非常确定"][r.confidence] : "把握未记录"} · ${Math.round(r.elapsed / 1000)} 秒</em><br>` : ""}${r.firstAnswers ? "首次填写：" + h(r.firstAnswers.join(" / ")) + "<br>" : ""}你的答案：${h(r.answers.join(" / "))}　参考：${h(r.correct.join(" / "))}${reflectionSummary(r)}${r.hintsUsed?.length?`<details><summary>用过的提示 · ${r.hintsUsed.length} 步</summary>${r.hintsUsed.map(x=>"<p>"+h(x.title)+" · "+h(x.text || "仅记录已查看，不展示答案")+"</p>").join("")}</details>`:""}${r.diagnosis?`<p>错步：${h(r.diagnosis.field)} · ${r.diagnosis.corrected?"自评":"推测"}：${h(r.diagnosis.corrected||r.diagnosis.cause)}。下一步：${h(r.diagnosis.advice)}</p>`:""}${r.errors.map((x) => `<p>${h(x.help)}</p>`).join("")}</div>`,
       )
       .join("") || "完成一道独立练习后，这里会保留答案和补习记录。"
   }</section>`;
@@ -542,6 +578,13 @@ document.onsubmit = (e) => {
         "map",
       );
     switch (e.target.id) {
+      case "reflect": {
+        const r=c.lesson.result;
+        return action(r.reflection?"challenge":"explainBack",{
+          attemptId:r.attemptId, text:f.get("text"), ai:f.has("ai"),
+          choice:+f.get("choice"), turn:r.reflection?.turns.length, reply:f.get("reply")
+        });
+      }
       case "priority":
         return action(
           "priority",
@@ -559,6 +602,7 @@ document.onsubmit = (e) => {
       case "answer":
         return action("answer", {
           answers: f.getAll("answers"),
+          reason:f.get("reason"),
           minutes: f.get("minutes") ? Number(f.get("minutes")) : undefined,
           confidence: +f.get("confidence"),
           key: c.lesson.key,
@@ -571,6 +615,7 @@ function count() {
     "已选 " + document.querySelectorAll("[name=ids]:checked").length + " 段";
 }
 document.oninput = (e) => {
+  if (e.target.name==="confidence") showReasonPrompt();
   if (e.target.closest("#answer"))
     sessionStorage.setItem(draftId(), JSON.stringify(draft()));
   if (e.target.id === "evidenceFile") $("#evidencePreview").replaceChildren();

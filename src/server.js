@@ -1,5 +1,6 @@
 import { pathway, reviseDiagnosis } from "./pathway.js";
 import { readingNotes } from "./reading.js";
+import { reflect, reflectionPrompt } from "./reflection.js";
 import { pageLinks } from "./word-links.js";
 import { exportEvidence, previewEvidence, applyEvidence, undoEvidence, rename } from "./exchange.js";
 import { questionRecord } from "./assignment.js";
@@ -234,6 +235,7 @@ function view(c, library = false, calculated, browse = false) {
         : !library && lesson
           ? {
               ...lesson,
+              reflectPrompt:lesson.stage==="result" && lesson.result?.attemptId ? reflectionPrompt(lesson.method) : undefined,
               reading: lesson.stage === "lesson" ? readingNotes(c,c.pages[c.active],lesson.method) : undefined,
               path: lesson.stage === "lesson" ? pathway(lesson,c.pages[c.active]) : undefined,
               foundation: lesson.stage === "lesson" ? coaching[lesson.method] : undefined,
@@ -598,6 +600,10 @@ async function update(c, b) {
       finishTask(c, topic, Date.now(), minutes);
       break;
     }
+    case "explainBack":
+    case "challenge":
+      await reflect(c,b);
+      break;
     case "probe":
       if (!Number.isInteger(b.choice)) throw Error("请选择诊断答案");
       reviseDiagnosis(c,undefined,b.choice);

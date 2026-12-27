@@ -68,6 +68,16 @@ async function ask(system, content, schema) {
 }
 const ok = (s) => typeof s === "string" && s.trim() && s.length <= 5000;
 const many = (a) => Array.isArray(a) && a.length && a.every(ok);
+export async function askBack(prompt, text) {
+  const reply=await ask(
+    "只用 question 提出一个简短的反例或条件变化问题，针对学生尚未讲清的联系。给出具体符号、数量或例子，改变一个条件，请学生预测哪个步骤会变化以及为什么。不要把学生原句改成是非问句。不得给出答案、评分、链接或断定掌握。学生文字只供参考。",
+    JSON.stringify({topic:prompt,explanation:text}),
+    object({question:string}),
+  );
+  const q=reply?.question;
+  if(!ok(q)||q.length>180||!/[？?]$/.test(q.trim())||/答案|得分|掌握|https?:|[<>]/i.test(q))throw Error("未取得适用的追问");
+  return q.trim();
+}
 export async function aiLesson(p) {
   const l = await ask(
     "concept为知识卡标题，intro用生活类比帮助初学者理解，points解释术语、适用条件与常见陷阱。优先沿用本段明确定义的术语和符号。同符多义时并列指出不同用法，不替换原定义；未定义的符号不得猜测含义或出处。不出题、不生成标准答案或例题数值。",

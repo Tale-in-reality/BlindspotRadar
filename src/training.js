@@ -1,4 +1,5 @@
 import { diagnose, pathway } from "./pathway.js";
+import { verifyReflection } from "./reflection.js";
 import { grade } from "./learn.js";
 import { availableLesson, hash, matches } from "./questions.js";
 import { coaching, guidance } from "./coaching.js";
@@ -129,6 +130,10 @@ export function saveDraft(l, b) {
     throw Error("草稿无效");
   if (b.confidence !== undefined)
     s.confidence = [1, 2, 3, 4].includes(b.confidence) ? b.confidence : null;
+  if (b.reason !== undefined) {
+    if (typeof b.reason !== "string" || b.reason.length>300) throw Error("理由限 300 字");
+    if(!s.solution) s.reason=b.reason;
+  }
   s.firstAnswers ??= Array(current(l).fields.length).fill("");
   s.edits ??= [];
   for (const [i, value] of draft.entries()) {
@@ -150,7 +155,10 @@ export function requestHelp(l, b) {
     s.hintsHidden = false;
   }
   if (b.action === "review") s.reviewed = true;
-  if (b.action === "solution") s.solution = true;
+  if (b.action === "solution" && !s.solution) {
+    s.beforeSolution={confidence:s.confidence??null,reason:s.reason||""};
+    s.solution = true;
+  }
   s.helpLevel = Math.max(
     s.helpLevel,
     { hint: 1, review: 2, solution: 3 }[b.action],
@@ -185,6 +193,7 @@ export function practiceView(c, l) {
       helpLevel,
       draft,
       confidence: l.session.confidence,
+      reason: l.session.reason || "",
       solution: l.session.solution
         ? { answers: q.answers, steps: q.steps }
         : undefined,
@@ -263,6 +272,7 @@ export function submit(c, l, b, now = Date.now()) {
     manual: !!l.session.manual,
     solution: !!solution,
     confidence,
+    reasoning:l.session.beforeSolution || {confidence,reason:l.session.reason||""},
     repeat,
     delayed,
     verified,
@@ -274,6 +284,7 @@ export function submit(c, l, b, now = Date.now()) {
   }
   l.result.attemptId = hash(source.revision, key, now, c.history.length);
   l.result.diagnosis = diagnose(l,prev);
+  verifyReflection(c,{...l.result,source,key,at:now,method:l.method});
   c.history.push({
     ...l.result,
     id: c.active,

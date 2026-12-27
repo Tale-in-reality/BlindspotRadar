@@ -1,6 +1,18 @@
 .paper-target[hidden] {
   display: none;
 }
+#answer textarea, .reflect textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  padding: 10px;
+  border: 1px solid #abc7ba;
+  border-radius: 8px;
+  color: inherit;
+  font: inherit;
+}
+.reflect label { display:block; margin: 10px 0; }
+.reflect input[type="radio"] { width:auto; }
 #nav > .row {
   gap: 10px;
 }

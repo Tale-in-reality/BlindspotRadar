@@ -188,6 +188,9 @@ try {
     /answers|example|steps|correct|PAPER_CANARY|ANSWER_CANARY|到达率|reading|originals/,
   );
   await p.locator("[name=answers]").first().fill("cA");
+  await p.selectOption("[name=confidence]","4");
+  await see("哪条条件让你有把握");
+  await p.fill("[name=reason]","栈顶对应行，看输入选列");
   await click("看不懂题 · 第一步");
   await see("用白话读题");
   for (const title of ["已知与所求", "术语速查", "动手第一步", "同类例题"]) {
@@ -208,6 +211,7 @@ try {
   await click("回到原题 →");
   await p.locator("#answer").waitFor();
   assert.equal(await p.locator("[name=answers]").first().inputValue(), "cA");
+  assert.equal(await p.inputValue("[name=reason]"),"栈顶对应行，看输入选列");
   await p.reload();
   await p.locator("#answer").waitFor();
   assert.equal(await p.locator("[name=answers]").first().inputValue(), "cA");
@@ -226,6 +230,24 @@ try {
   assert.equal(data.exam.budget, 239);
   assert.equal(data.history[0].independent, false);
   assert.equal(data.completed.length, 1);
+  assert.equal(data.history[0].reasoning.reason,"栈顶对应行，看输入选列");
+  await p.locator(".reflect summary").click();
+  await p.fill("#reflect textarea","看行和列来选产生式，空串不占一列。");
+  await click("开始追问");
+  await see("改变条件");
+  await p.check('#reflect [value="1"]');
+  await p.fill("#reflect textarea","不能只看 FOLLOW。");
+  await click("提交判断和理由");
+  await see("辨析错误解法");
+  await stop();
+  await start();
+  await p.reload();
+  await see("辨析错误解法");
+  await p.check('#reflect [value="0"]');
+  await p.fill("#reflect textarea","同格有两条候选式说明冲突。");
+  await click("提交判断和理由");
+  await see("两个判断都正确");
+  assert.equal((await read()).history.length,1);
   await click("盲区复习");
   await see("高自信答错");
   await shot("radar");
@@ -237,6 +259,8 @@ try {
   await see("填写预测分析表");
   await answer(["Ae", "g", "ε", "Ae"], "3");
   await see("本题答对");
+  assert.equal((await read()).history[0].reflection.validation.correct,true);
+  console.log("PASS 交卷前理由、反向课堂跨重启与独立新题复核");
   await click("突击计划");
   await click("90 分钟");
   await click("按剩余时间重排 →");
