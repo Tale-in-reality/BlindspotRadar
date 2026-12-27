@@ -67,6 +67,7 @@ async function run(fn, ai = false) {
   }
 }
 function show(next) {
+  clearInterval(labClock);clearTimeout(labAuto);
   tab = next;
   history.replaceState(null, "", c ? "/?course=" + c.id : "/");
   $("#lib").href = "/library" + (c ? "?id=" + c.id : "");
@@ -80,11 +81,18 @@ function show(next) {
       )
       .join("");
   $("#mode").textContent = list.ai ? "AI 精讲已配置" : "本地学习";
+  document.querySelector("header").hidden=!!c?.lab;
+  if(c?.lab){
+    $("#nav").innerHTML="";
+    $("#main").innerHTML=labRoom(c.lab);
+    watchLab();
+    return;
+  }
   $("#nav").innerHTML = c
     ? `<div class="row"><b>${h(c.name)}</b><nav>${[
         ["scope", "资料与范围"],
         ["guide", "课程导读"],
-        ["reader","整章复习"],["tutor","速成教材"],
+        ["lab","独立挑战"],["reader","整章复习"],["tutor","速成教材"],
         ["map", "考点地图"],
         ["plan", "突击计划"],
         ["radar", "盲区复习"],
@@ -98,6 +106,7 @@ function show(next) {
     new: create,
     scope: scopeView,
     guide: overview,
+    lab:labHome,
     reader:readerView,
     tutor: tutorView,
     map: mapView,
@@ -343,7 +352,7 @@ async function action(action, params = {}, next = "learn") {
 async function load(id) {
   c = id ? await api("course?id=" + id) : null;
   show(
-    !c
+    c?.lab ? "lab" : !c
       ? "new"
       : c.practicing
         ? "learn"
@@ -380,6 +389,8 @@ document.onclick = (e) => {
     id = Number(b.dataset.id);
   run(
     async () => {
+      if(a==="lab")return show("lab");
+      if(a.startsWith("lab:"))return labAction(a.slice(4),id);
       if(a==="transfer")return compareCourses();
       if(["readPart","writeOne","writeChapter","groupMethods"].includes(a))return readerAction(a,id);
       if(a==="reader")return show("reader");
@@ -506,7 +517,7 @@ document.onclick = (e) => {
       }
       return action(a, { id });
     },
-    a === "transfer" || a === "overview" || a === "ai" || (list.ai && tutorActions.includes(a) && a!=="checkVariation"),
+    a === "lab:ai" || a === "transfer" || a === "overview" || a === "ai" || (list.ai && tutorActions.includes(a) && a!=="checkVariation"),
   );
 };
 document.onsubmit = (e) => {
@@ -561,6 +572,7 @@ function count() {
     "已选 " + document.querySelectorAll("[name=ids]:checked").length + " 段";
 }
 document.oninput = (e) => {
+  if(e.target.closest("#labDraft"))saveLabSoon();
   if (e.target.closest("#answer"))
     sessionStorage.setItem(draftId(), JSON.stringify(draft()));
   if (e.target.id === "evidenceFile") $("#evidencePreview").replaceChildren();

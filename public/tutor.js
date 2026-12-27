@@ -74,7 +74,7 @@ function tutorView() {
     q = qs.at(-1);
   return `<section class="box"><small>跨课程自学 · 已生成 ${books.length} 节</small><h2>我的速成教材</h2>
  <label>选择已确认的课程片段<select id="tutorSection">${pages.map((x) => `<option value="${x.id}" ${p.id === x.id ? "selected" : ""}>#${x.id + 1} · ${src(x)} · ${x.hidePreview ? "含练习题" : h(x.text.slice(0, 36))}</option>`).join("")}</select></label>
- ${ref(p)}
+ ${btn("开始互动课","lab:begin",p.id)}${ref(p)}
  ${
    list.ai
      ? `<div class="row">${btn(u?.book ? "重新生成本节" : "生成本节教材", "textbook", p.id)}
@@ -262,7 +262,7 @@ function compactReading(picks) {
     .filter((p) => p.row);
   if (!entries.length) return "";
   return `<details><summary>精读与自检 · ${entries.length} 段</summary>
- ${entries.map(({ kind, row }) => `<h4>${h(kind)} · ${h(row.title)}</h4><p>${h(row.excerpt)}</p>${ref(c.pages[row.id])}${btn("本段精讲与自测", "tutor", row.id, "link")}`).join("")}
+ ${entries.map(({ kind, row }) => `<h4>${h(kind)} · ${h(row.title)}</h4><p>${h(row.excerpt)}</p>${ref(c.pages[row.id])}${btn("本段精讲与自测", "tutor", row.id, "link")}${btn("互动课","lab:begin",row.id,"link")}`).join("")}
  <p>先用一句话概括，再说出成立条件。合上原文后举一个反例。只有题目时先补充讲义，不把题干当成结论。</p></details>`;
 }
 function compactOverview() {

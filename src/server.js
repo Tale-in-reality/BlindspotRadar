@@ -1,4 +1,5 @@
 import { pathway, reviseDiagnosis } from "./pathway.js";
+import {runLab,labView,mockPapers} from "./lab.js";
 import { concepts } from "./focus.js";
 import { transfer } from "./transfer.js";
 import { syllabus } from "./reader.js";
@@ -137,6 +138,10 @@ function commit(c, refresh, daily = sharedDaily()) {
   return entries[0].topics;
 }
 function view(c, library = false, calculated, browse = false) {
+  if(c.lab) {
+    if(library)throw Error("请先结束课堂或交卷，再进入资料中心");
+    return labView(c);
+  }
   const lesson = c.lessons[c.active],
     q = current(lesson);
   const practicing = lesson?.stage === "practice";
@@ -164,6 +169,7 @@ function view(c, library = false, calculated, browse = false) {
       hidePreview: matches(p.text.slice(0, 90)).length > 0,
     })),
     comparison: library || practicing ? undefined : comparisonView(c,blocked),
+    practiceLab:library||practicing?undefined:{papers:mockPapers(c),log:c.mockLog||[]},
     syllabus: sy,
     concepts: sy ? concepts(c,sy) : undefined,
     tutorials: library || practicing ? undefined : tutorView(c,blocked),
@@ -281,6 +287,7 @@ async function upload(r) {
         active: null,
       };
 
+  if(c?.lab)throw Error("请先完成当前课堂或考试");
   if (!c || (append && Number(form.get("version")) !== c.version))
     throw Error("资料已更新，请刷新");
   const paths = JSON.parse(form.get("paths") || "[]");
@@ -307,6 +314,14 @@ async function upload(r) {
   return view(c, form.get("library") === "1", topics);
 }
 async function update(c, b) {
+  if(b.action==="lab"){
+    await runLab(c,b);
+    if(read(c.id).version!==b.version)throw Error("进度已更新，请刷新页面");
+    persist(c);
+    if(b.op==="save"&&c.lab?.phase!=="report")return {version:c.version};
+    return view(c);
+  }
+  if(c.lab)throw Error("请先完成课堂或交卷");
   const p = Number.isInteger(b.id) ? c.pages[b.id] : null,
     L = c.lessons[c.active];
   switch (b.action) {
@@ -710,6 +725,7 @@ const assets = {
   "/library.js": ["library.js", "text/javascript"],
   "/slides.js": ["slides.js", "text/javascript"],
   "/library.css": ["library.css", "text/css"],
+  "/lab.js": ["lab.js","text/javascript"],
   "/tutor.js": ["tutor.js", "text/javascript"],
   "/study.js": ["study.js", "text/javascript"],
   "/study.css": ["study.css", "text/css"],
@@ -763,6 +779,7 @@ createServer(async (r, s) => {
         if (!c || !Number.isInteger(i) || i < 1 || i > 5000)
           throw Error("页码无效");
         const f = c.files.find((x) => x.id === id && !x.duplicate);
+        if(c?.lab)throw Error("请先结束课堂或考试");
         if (!f || ((f.hold || f.overlap) && op !== "details"))
           throw Error("找不到文件或已隔离");
         if (op === "details")
@@ -808,6 +825,7 @@ createServer(async (r, s) => {
               !x.overlap &&
               !x.duplicate,
           );
+        if(c?.lab)throw Error("请先结束课堂或考试");
         if (f) {
           s.writeHead(200, {
             "Content-Disposition":

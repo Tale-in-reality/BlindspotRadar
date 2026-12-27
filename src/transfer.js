@@ -5,7 +5,7 @@ import { ask } from "./model.js";
 // Keep course identity in the indices. A common solving operation never
 // implies that the two courses share a solution, a score or a prerequisite.
 export function transferInputs(a, b) {
-  if (!b || a.id === b.id) throw Error("请选择另一门课");
+  if (!b || a.lab || b.lab || a.id === b.id) throw Error("请选择另一门课");
   const blocked = [isolation(a.files), isolation(b.files)];
   const sides = [a, b].map((c) => {
     if (!c.groups.length || c.lessons[c.active]?.stage === "practice")
