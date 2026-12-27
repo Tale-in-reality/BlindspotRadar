@@ -1,3 +1,4 @@
+import { lookup, resolve } from "./retrieval.js";
 import { extractTask, compound, gradeParts } from "./compound.js";
 import { inferMethod, traceMethod } from "./induction.js";
 import { verifiedTask, evaluate } from "./verify-task.js";
@@ -17,6 +18,7 @@ import { source, writeSection } from "./reader.js";
 export function tutorView(c, blocked) {
   if (!c.tutorials) return [];
   const result = [];
+  let index;
   for (const p of c.pages) {
     const unit = c.tutorials[revision(p)];
     if (!unit || !source(c, p, blocked) || blocked(JSON.stringify(unit)))
@@ -29,6 +31,7 @@ export function tutorView(c, blocked) {
             kind: q.kind,
             question: q.question,
             warning: q.warning,
+            ...(q.expression ? { expression: q.expression } : {}),
             ...(q.fields ? { fields: q.fields } : {}),
           },
     );
@@ -40,6 +43,14 @@ export function tutorView(c, blocked) {
     result.push({
       id: p.id,
       ...unit,
+      refs: unit.refs
+        ? resolve(
+            c,
+            unit.refs,
+            blocked,
+            (index ??= new Map(c.pages.map((p) => [revision(p), p]))),
+          )
+        : undefined,
       methodCard,
       guide: recommend(unit.exercises),
       book,
@@ -106,7 +117,25 @@ export async function teach(c, b) {
   const unit = structuredClone(all[id] || { replies: [], exercises: [] });
   const last = unit.exercises.at(-1);
   let output;
-  if (b.action === "inferMethod") {
+  if (b.action === "retrieve") {
+    unit.refs = lookup(c, p, blocked, unit.methodCard);
+  } else if (b.action === "followTask") {
+    if (!last?.submission || unit.exercises.length >= 10)
+      throw Error("请先提交当前题或切换学习段落");
+    const tasks = last.submission.match
+      ? [compound, extractTask]
+      : [extractTask, compound];
+    for (const make of tasks) {
+      const candidate = make(text, unit.exercises);
+      if (candidate && !unit.exercises.some((x) => x.key === candidate.key)) {
+        output = candidate;
+        unit.exercises.push(output);
+        break;
+      }
+    }
+    if (!output) throw Error("本段无新练习，已保留作答与讲解，请切换资料。");
+  } else if (b.action === "inferMethod") {
+    delete unit.refs;
     output = unit.methodCard = await inferMethod(text, blocked);
   } else if (b.action === "textbook") {
     output = unit.book = await textbook(text);
@@ -158,7 +187,7 @@ export async function teach(c, b) {
       throw Error("题目已变化或已提交，请核对当前作答");
     last.submission =
       last.kind === "compound"
-        ? gradeParts(last, b.answers)
+        ? gradeParts(last, b.answers, b.formula)
         : evaluate(last, b.answer);
   } else throw Error("未知教学操作");
   if (output) checkOutput(output, blocked);

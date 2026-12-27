@@ -16,7 +16,7 @@ function solve(expr) {
       a = parse(0);
       if (tokens[i++] !== ")") return;
     } else if (/^(?:0|[1-9]\d{0,4})$/.test(token))
-      a = { n: BigInt(token), d: 1n, label: token };
+      a = { n: BigInt(token), d: 1n, tree: token, label: token };
     while (a && steps.length < 6) {
       const op = tokens[i],
         prec = ["+", "-"].includes(op) ? 1 : ["*", "/"].includes(op) ? 2 : 0;
@@ -43,11 +43,24 @@ function solve(expr) {
       d /= x;
       if (String(n).replace("-", "").length > 12 || String(d).length > 12)
         return;
+      const children = [a.tree, b.tree];
+      const tree =
+        op === "+" || op === "*"
+          ? {
+              op,
+              args: children
+                .flatMap((t) => (t.op === op ? t.args : [t]))
+                .sort((x, y) =>
+                  JSON.stringify(x).localeCompare(JSON.stringify(y)),
+                ),
+            }
+          : { op, args: children };
       steps.push({
+        signature: JSON.stringify(tree),
         label: a.label + " " + op + " " + b.label,
         answer: String(n) + (d === 1n ? "" : "/" + d),
       });
-      a = { n, d, label: "第" + steps.length + "步结果" };
+      a = { n, d, tree, label: "第" + steps.length + "步结果" };
     }
     return a;
   }
@@ -88,6 +101,7 @@ export function compound(text, old = []) {
         return {
           kind: "compound",
           numeric: true,
+          expression: changed,
           question,
           key,
           evidence,
@@ -137,18 +151,52 @@ export function compound(text, old = []) {
       answers,
     };
 }
-export function gradeParts(q, values) {
+export function gradeParts(q, values, formula) {
   if (
     !Array.isArray(values) ||
     values.length !== q.answers.length ||
     values.some((x) => typeof x !== "string" || !x.trim() || x.length > 120)
   )
     throw Error("请按顺序填完各项，每项最多120字");
+  if (formula !== undefined && formula !== "") {
+    if (
+      !q.expression ||
+      typeof formula !== "string" ||
+      formula.length > 100 ||
+      /\d\s+\d/.test(formula)
+    )
+      throw Error("请检查改写算式");
+    const steps = solve(
+      formula.replace(/\s/g, "").replaceAll("×", "*").replaceAll("÷", "/"),
+    );
+    if (
+      !steps ||
+      steps.at(-1).signature !== solve(q.expression).at(-1).signature
+    )
+      throw Error(
+        "只支持加法或乘法的交换、结合，保留所有操作数。未提交，请检查改写。",
+      );
+    q = {
+      ...q,
+      fields: steps.map((x) => x.label),
+      answers: steps.map((x) => x.answer),
+    };
+  }
+  const result = gradeCore(q, values);
+  const earned = result.parts.filter((x) => x.match).length;
+  return { ...result, formula, earned, total: result.parts.length };
+}
+function gradeCore(q, values) {
   if (q.extract) return gradeExtract(q, values);
-  if (q.numeric && values.some((x) => /[:：]/.test(x)))
-    return gradeRoute(q, values);
+  if (q.numeric)
+    return gradeRoute(
+      q,
+      values.some((x) => /[:：]/.test(x))
+        ? values
+        : values.map((x, i) => i + 1 + ":" + x),
+    );
   const parts = q.answers.map((answer, i) => ({
-    ...evaluate({ kind: q.numeric ? "arithmetic" : "gap", answer }, values[i]),
+    ...evaluate({ kind: "gap", answer }, values[i]),
     answer,
     label: q.fields[i],
   }));
@@ -156,9 +204,7 @@ export function gradeParts(q, values) {
     value: values.join("；"),
     match: parts.every((x) => x.match),
     parts,
-    reason: q.numeric
-      ? "逐步精确验算，不以终值代替过程"
-      : "仅核对原文字面，不判定推理能力",
+    reason: "仅核对原文字面，不判定推理能力",
   };
 }
 

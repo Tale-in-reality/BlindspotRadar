@@ -332,6 +332,8 @@ async function update(c, b) {
       if(read(c.id)?.version!==c.version||read(b.other)?.version!==other.version)throw Error("资料已变化，请重新比较");
       return result;
     }
+    case "retrieve":
+    case "followTask":
     case "extractTask":
     case "compound":
     case "inferMethod":

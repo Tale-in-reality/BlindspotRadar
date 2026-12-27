@@ -291,6 +291,31 @@ export function syllabus(c, blocked) {
         prev && [revision(c.pages[prev.id]), prev.title],
         rows.map((r) => [revision(c.pages[r.id]), r.rank, r.title]),
       );
+      const requirements = [];
+      for (const r of rows) {
+        for (const sentence of c.pages[r.id].text.split(/[。；！？\n]/u)) {
+          const quote = sentence.trim();
+          if (
+            quote.length < 7 ||
+            quote.length > 200 ||
+            /无需|不必|不需要|不是前提|不依赖/.test(quote)
+          )
+            continue;
+          const kind = /前提条件是|必要条件是|成立的前提|适用条件[:：]/.test(
+            quote,
+          )
+            ? "适用条件"
+            : /需先掌握|先学会|前置知识[:：]|需要先理解|先理解|必须掌握/.test(
+                  quote,
+                )
+              ? "先修要求"
+              : /在.{2,18}的基础上|以.{2,28}为基础/.test(quote)
+                ? "方法基础"
+                : null;
+          if (kind && requirements.length < 6)
+            requirements.push({ id: r.id, kind, quote });
+        }
+      }
       const lesson = c.reader?.[key];
       sections.push({
         key,
@@ -303,6 +328,7 @@ export function syllabus(c, blocked) {
         })),
         background,
         ambiguous,
+        requirements,
         lesson: groundedLesson(c, rows, lesson, blocked),
       });
       for (const row of rows) {
@@ -337,6 +363,14 @@ export function syllabus(c, blocked) {
     for (const section of sections) {
       for (const d of section.background)
         dependencies.push({
+          prerequisite: section.requirements.find(
+            (r) =>
+              r.kind === "先修要求" &&
+              r.quote.includes(d.term) &&
+              /(?:需先掌握|先学会|前置知识[:：]|需要先理解|先理解|必须掌握)\s*$/.test(
+                r.quote.split(d.term)[0],
+              ),
+          )?.quote,
           from: owners.get(d.id),
           to: section.key,
           term: d.term,

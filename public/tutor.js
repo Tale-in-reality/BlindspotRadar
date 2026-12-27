@@ -3,6 +3,7 @@ const tutorActions = [
   "textbook",
   "explain",
   "variation",
+  "retrieve",
   "extractTask",
   "compound",
   "inferMethod",
@@ -33,7 +34,7 @@ function tutorialCard(u) {
 }
 function exerciseCard(q) {
   if (q.kind === "compound")
-    return `<article><h3>分项自测</h3><p>${h(q.question)}</p>${q.submission ? `<b>${q.submission.match ? "全部吻合" : "请复查未吻合项"}</b><p>${h(q.submission.reason)}</p>${q.submission.parts.map((x, i) => `<p>${i + 1}. ${h(x.label)}：${h(x.value)} · ${x.match ? "吻合" : "参考 " + h(x.answer)}（${h(x.reason)}）</p>`).join("")}<small>原文：${h(q.evidence)}</small>` : q.fields.map((x, i) => `<label>${i + 1}. ${h(x)}<input name="compoundPart" maxlength="120" autocomplete="off"></label>`).join("") + btn("逐项核对", "checkVariation", sectionId)}</article>`;
+    return `<article><h3>分项自测</h3><p>${h(q.question)}</p>${q.expression && !q.submission ? `<label>可选：仅用加法或乘法的交换律、结合律重排<input id="formula" maxlength="100"></label><small>改写时忽略原步骤标签，按新算式先左后右、先子式后父式逐栏填值。每步数值及前置均正确得 1 分。</small>` : ""}${q.submission?.total ? `<p>分项得分：${q.submission.earned}/${q.submission.total} ${h(q.submission.formula || "")}</p>` : ""}${q.submission ? `<b>${q.submission.match ? "全部吻合" : "请复查未吻合项"}</b><p>${h(q.submission.reason)}</p>${q.submission.parts.map((x, i) => `<p>${i + 1}. ${h(x.label)}：${h(x.value)} · ${x.match ? "吻合" : "参考 " + h(x.answer)}（${h(x.reason)}）</p>`).join("")}<small>原文：${h(q.evidence)}</small>` : q.fields.map((x, i) => `<label>${i + 1}. ${h(x)}<input name="compoundPart" maxlength="120" autocomplete="off"></label>`).join("") + btn("逐项核对", "checkVariation", sectionId)}</article>`;
 
   const exact = q.kind === "gap",
     rule = ["arithmetic", "production"].includes(q.kind);
@@ -102,6 +103,8 @@ function tutorView() {
      : ""
  }</section>
  ${methodComparison()}
+ <section id="references">${btn("检索全课解题依据", "retrieve", p.id)}
+ ${u?.refs ? (u.refs.length ? `<p>相关段落，不是已证实的推导。按当前范围检索，资料变化后可重新检索。</p>${u.refs.map((r) => `<article><b>${{ topic: "主题", first: "第一步", next: "后续", verify: "验算", principle: "原理" }[r.stage]} · ${src(c.pages[r.id])}</b><p>${h(r.quote)}</p>${ref(c.pages[r.id])}</article>`).join("")}` : "没有找到可用依据，请补充教材或已校对课件。") : ""}</section>
  ${list.ai ? btn("归纳本段解法", "inferMethod", p.id) : ""}
  ${
    u?.methodCard
@@ -148,6 +151,7 @@ function tutorView() {
  <section class="box" id="variants"><h3>迁移自测</h3><p>短答按原文字面核对，不计入独立掌握、模考或复测成绩。</p>
  ${(!q || q.submission) && qs.length < 10 ? btn("多解取证练习", "extractTask", p.id) : ""}
  ${(!q || q.submission) && qs.length < 10 ? btn("分步验算或多空回忆", "compound", p.id) : ""}
+ ${q && !q.submission && qs.length < 10 ? `<label><input type="checkbox" id="continueStudy">提交后${list.ai ? "自动补讲并" : ""}继续下一题（仅本次）</label>` : ""}
  ${q ? exerciseCard(q) : ""}
  ${(!q || q.submission) && c.syllabus?.chapters.some((ch) => ch.sections.some((s) => s.rows.some((r) => r.id === p.id && r.canVerify))) ? btn("做一道可验算题", "verifiedTask", p.id) : ""}
  ${(!q || q.submission) && qs.length < 10 ? btn(list.ai ? "生成新变式" : "生成原文回忆题", "variation", p.id) : ""}
@@ -156,6 +160,13 @@ function tutorView() {
 }
 async function tutorAction(a, id) {
   const extra = {};
+  const follow = a === "checkVariation" && $("#continueStudy")?.checked;
+  const coach =
+    follow &&
+    list.ai &&
+    confirm(
+      "提交后将本段前1600字、自测反馈、上一轮自检问题与已核实摘录发送给配置模型，讲解后再出本地练习。取消则仅继续本地练习。",
+    );
   let ids = [id];
   if (a === "compileBook" || a === "compareMethods") {
     ids = Array.from(
@@ -176,10 +187,12 @@ async function tutorAction(a, id) {
   if (a === "checkVariation") {
     extra.key = c.tutorials.find((u) => u.id === id).exercises.at(-1).key;
     const fields = document.querySelectorAll("[name=compoundPart]");
+    if ($("#formula")) extra.formula = $("#formula").value;
     if (fields.length) extra.answers = Array.from(fields, (x) => x.value);
     else extra.answer = $("#tutorAnswer").value;
   } else if (
     list.ai &&
+    a !== "retrieve" &&
     a !== "verifiedTask" &&
     a !== "compound" &&
     a !== "extractTask"
@@ -207,15 +220,23 @@ async function tutorAction(a, id) {
     sectionId = part;
     await action(a, { id: part, ...extra }, "tutor");
   }
+  if (follow) {
+    if (coach)
+      await action("explain", { id, mode: "adaptive", doubt: "" }, "tutor");
+    await action("followTask", { id }, "tutor");
+    if (coach) a = "explain";
+  }
   document
     .querySelector(
-      a === "inferMethod"
-        ? "#methodCard"
-        : a === "explain"
-          ? "#dialogue"
-          : a === "textbook"
-            ? "#main"
-            : "#variants",
+      a === "retrieve"
+        ? "#references"
+        : a === "inferMethod"
+          ? "#methodCard"
+          : a === "explain"
+            ? "#dialogue"
+            : a === "textbook"
+              ? "#main"
+              : "#variants",
     )
     ?.scrollIntoView();
 }
@@ -250,11 +271,12 @@ function readerView() {
          .map((e) => {
            const a = sections.findIndex((x) => x.key === e.from),
              b = sections.findIndex((x) => x.key === e.to);
-           return `<p>${btn("第" + (a + 1) + "节", "readPart", a, "link")} → ${h(e.term)} → ${btn("第" + (b + 1) + "节", "readPart", b, "link")}</p>`;
+           return `<p>${btn("第" + (a + 1) + "节", "readPart", a, "link")} → ${e.prerequisite ? "明确前置" : "术语复现"} · ${h(e.term)} → ${btn("第" + (b + 1) + "节", "readPart", b, "link")}${e.prerequisite ? " · " + h(e.prerequisite) : ""}</p>`;
          })
          .join("")}</details>`
      : ""
  }
+ ${s.requirements.map((r) => `<aside><b>${r.kind}</b> · ${h(r.quote)}${ref(c.pages[r.id])}</aside>`).join("")}
  ${s.ambiguous?.length ? "<p>定义有分歧，暂不自动引用：" + h(s.ambiguous.join("、")) + "</p>" : ""}
  ${s.background.map((d) => `<p>前置术语 · ${h(d.quote)}</p>${ref(c.pages[d.id])}`).join("")}
  ${l ? `<small>AI 串讲 · 基于每段前 350 字，请对照下方资料</small><h2>${h(l.goal)}</h2><p>${h(l.basics)}</p><h3>从原理到步骤</h3><p>${h(l.steps)}</p><h3>跟做示例</h3><p>${h(l.example)}</p><aside class="tip">${h(l.pitfall)}</aside>` : "<h3>本节原文导学</h3>"}
