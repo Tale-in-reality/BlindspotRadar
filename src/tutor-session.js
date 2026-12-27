@@ -1,4 +1,5 @@
-import { revision, roleOf } from "./topics.js";
+import { verifiedTask, evaluate } from "./verify-task.js";
+import { revision } from "./topics.js";
 import { isolation } from "./papers.js";
 import { matches } from "./questions.js";
 import {
@@ -9,27 +10,7 @@ import {
   variation,
 } from "./tutor.js";
 
-function source(c, p, blocked) {
-  if (!p?.on || p.unverified || !c.groups.length) return;
-  const f = c.files.find((x) => x.id === p.file);
-  if (
-    !f ||
-    f.failed ||
-    f.hold ||
-    f.overlap ||
-    f.duplicate ||
-    roleOf(f) === "答案" ||
-    blocked(p.text)
-  )
-    return;
-  if (
-    p.text.trim().length < 8 ||
-    /^(?:课件页|课堂习题).*见配图/.test(p.text.trim())
-  )
-    return;
-  return p.text.slice(0, 1600);
-}
-
+import { source, writeSection } from "./reader.js";
 // Keep generated supplements separate from local grading keys and mastery.
 export function tutorView(c, blocked) {
   if (!c.tutorials) return [];
@@ -74,6 +55,12 @@ function checkOutput(output, blocked) {
 export async function teach(c, b) {
   const p = c.pages[b.id],
     blocked = isolation(c.files);
+  if (
+    b.action === "writeSection" &&
+    c.groups.length &&
+    c.lessons[c.active]?.stage !== "practice"
+  )
+    return writeSection(c, b.key, blocked);
   const text = source(c, p, blocked);
   if (
     !Number.isInteger(b.id) ||
@@ -110,6 +97,11 @@ export async function teach(c, b) {
   } else if (b.action === "explain") {
     output = await explain(text, b.mode, b.doubt);
     unit.replies = unit.replies.slice(-2).concat(output);
+  } else if (b.action === "verifiedTask") {
+    if (last && !last.submission) throw Error("请先提交当前变式");
+    output = verifiedTask(text, unit.exercises);
+    if (!output) throw Error("没有新的可演算题");
+    unit.exercises.push(output);
   } else if (b.action === "variation") {
     if (last && !last.submission) throw Error("请先提交当前变式");
     output = await variation(text, unit.exercises);
@@ -124,10 +116,7 @@ export async function teach(c, b) {
       b.answer.length > 120
     )
       throw Error("题目已变化或已提交，请核对当前作答");
-    last.submission = {
-      value: b.answer.trim(),
-      match: b.answer.trim() === last.answer,
-    };
+    last.submission = evaluate(last, b.answer);
   } else throw Error("未知教学操作");
   if (output) checkOutput(output, blocked);
   all[id] = unit;

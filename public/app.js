@@ -84,7 +84,7 @@ function show(next) {
     ? `<div class="row"><b>${h(c.name)}</b><nav>${[
         ["scope", "资料与范围"],
         ["guide", "课程导读"],
-        ["tutor","速成教材"],
+        ["reader","整章复习"],["tutor","速成教材"],
         ["map", "考点地图"],
         ["plan", "突击计划"],
         ["radar", "盲区复习"],
@@ -98,6 +98,7 @@ function show(next) {
     new: create,
     scope: scopeView,
     guide: overview,
+    reader:readerView,
     tutor: tutorView,
     map: mapView,
     plan: planView,
@@ -209,7 +210,7 @@ function overview() {
   </div><div class="course-score"><strong>${stats().done}<span> / ${stats().all}</span></strong><em>曾独立答对的考点</em></div></section>
   ${shortcuts()}
   ${courseThread()}
-<section class="box"><div class="row"><small>课前准备</small>${list.ai ? btn("生成 AI 导读与首章精讲", "overview", "", "ghost") : ""}</div>${c.overview ? `<h2>课程导读</h2><p>${h(c.overview.orientation)}</p><ol>${c.overview.route.map((x) => "<li>" + h(x) + "</li>").join("")}</ol><h3>首章精讲</h3><p>${h(c.overview.chapter)}</p><ul>${c.overview.essentials.map((x) => "<li>" + h(x) + "</li>").join("")}</ul><em>AI 依据章节标题与首章摘要生成，请对照下方原文。</em>` : "<p>下方为原文自动摘录，顺序参考重点词与练习线索，不代表考试概率。</p>"}</section>${c.groups
+<section class="box"><div class="row"><small>课前准备</small>${btn("从第一节开始系统复习","readPart",0)}${list.ai ? btn("生成 AI 导读与首章精讲", "overview", "", "ghost") : ""}</div>${c.overview ? `<h2>课程导读</h2><p>${h(c.overview.orientation)}</p><ol>${c.overview.route.map((x) => "<li>" + h(x) + "</li>").join("")}</ol><h3>首章精讲</h3><p>${h(c.overview.chapter)}</p><ul>${c.overview.essentials.map((x) => "<li>" + h(x) + "</li>").join("")}</ul><em>AI 依据章节标题与首章摘要生成，请对照下方原文。</em>` : "<p>下方为原文自动摘录，顺序参考重点词与练习线索，不代表考试概率。</p>"}</section>${c.groups
     .map(
       (
         g,
@@ -379,6 +380,8 @@ document.onclick = (e) => {
     id = Number(b.dataset.id);
   run(
     async () => {
+      if(["readPart","writeOne","writeChapter","groupMethods"].includes(a))return readerAction(a,id);
+      if(a==="reader")return show("reader");
       if (a==="tutor"){
         if(c.practicing || c.lesson?.stage==="paused")throw Error("请先完成进行中的练习");
         if(b.dataset.id!==""){sectionId=id;tutorCourse=c.id;}
@@ -574,6 +577,7 @@ document.onchange = (e) => {
       ),
     );
   if (["ability", "tier"].includes(e.target.id)) return filterTopics();
+  if(e.target.id==="readerIndex"&&!busy)return readerAction("readPart",Number(e.target.value));
   if (e.target.id==="tutorSection" && !busy) {
     sectionId=Number(e.target.value);
     show("tutor");

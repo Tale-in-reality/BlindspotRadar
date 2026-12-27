@@ -3,6 +3,7 @@ const tutorActions = [
   "textbook",
   "explain",
   "variation",
+  "verifiedTask",
   "checkVariation",
   "compileBook",
 ];
@@ -28,16 +29,17 @@ function tutorialCard(u) {
     <p><b>易错点：</b>${h(x.trap)}</p>${ref(c.pages[u.id])}</article>`;
 }
 function exerciseCard(q) {
-  const exact = q.kind === "gap";
-  return `<article><small>${exact ? "原文回忆 · 本地挖空" : "AI 情境变式 · 同模型分开作答一致，非权威答案"}</small>
+  const exact = q.kind === "gap",
+    rule = ["arithmetic", "production"].includes(q.kind);
+  return `<article><small>${rule ? "本地规则演算" : exact ? "原文回忆 · 本地挖空" : "AI 情境变式 · 同模型分开作答一致，非权威答案"}</small>
     ${q.warning ? `<p>未采用模型题：${h(q.warning)}。已切换至原文回忆。</p>` : ""}
     <h3>${h(q.question)}</h3>
     ${
       !q.submission
-        ? `<label>请填写原文中的一个连续短语<input id="tutorAnswer" maxlength="120" autocomplete="off"></label>
+        ? `<label>${rule ? "按题目规定格式填写" : "请填写原文中的一个连续短语"}<input id="tutorAnswer" maxlength="120" autocomplete="off"></label>
     ${btn("提交并核对", "checkVariation", sectionId)}`
-        : `<p>你的答案：${h(q.submission.value)} · ${q.submission.match ? "与参考词一致" : "文字不一致，请核对同义表达和题意"}</p>
-    <p>参考词：<b>${h(q.answer)}</b></p><p>原文依据${q.relocated ? "（本地重新定位）" : ""}：</p><pre>${h(q.evidence)}</pre>
+        : `<p>你的答案：${h(q.submission.value)} · ${q.submission.match ? "与参考结果一致" : "结果不一致，请复核题意和格式"} · ${h(q.submission.reason || "逐字核对")}</p>
+    <p>参考结果：<b>${h(q.answer)}</b></p><p>原文依据${q.relocated ? "（本地重新定位）" : ""}：</p><pre>${h(q.evidence)}</pre>
     <p>${h(q.explanation)}</p>${q.reason ? `<details><summary>第二次解题依据</summary>${h(q.reason)}</details>` : ""}`
     }
     </article>`;
@@ -110,6 +112,7 @@ function tutorView() {
  }
  <section class="box" id="variants"><h3>迁移自测</h3><p>短答按原文字面核对，不计入独立掌握、模考或复测成绩。</p>
  ${q ? exerciseCard(q) : ""}
+ ${(!q || q.submission) && c.syllabus?.chapters.some((ch) => ch.sections.some((s) => s.rows.some((r) => r.id === p.id && r.canVerify))) ? btn("做一道可验算题", "verifiedTask", p.id) : ""}
  ${(!q || q.submission) && qs.length < 10 ? btn(list.ai ? "生成新变式" : "生成原文回忆题", "variation", p.id) : ""}
  ${qs.length > 1 ? `<details><summary>之前的作答</summary>${qs.slice(0, -1).map(exerciseCard).join("")}</details>` : ""}
  </section>`;
@@ -136,7 +139,7 @@ async function tutorAction(a, id) {
   if (a === "checkVariation") {
     extra.key = c.tutorials.find((u) => u.id === id).exercises.at(-1).key;
     extra.answer = $("#tutorAnswer").value;
-  } else if (list.ai) {
+  } else if (list.ai && a !== "verifiedTask") {
     if (a === "explain") {
       extra.mode = $("#explainMode").value;
       extra.doubt = $("#doubt").value;
@@ -165,4 +168,73 @@ async function tutorAction(a, id) {
       a === "explain" ? "#dialogue" : a === "textbook" ? "#main" : "#variants",
     )
     ?.scrollIntoView();
+}
+
+function readerView() {
+  const sy = c.syllabus;
+  if (!sy?.count)
+    return '<section class="box">请先确认范围，核对 OCR 或补充正文。预留题、答案和仅有配图的页面不会编入教材。</section>';
+  const sections = sy.chapters.flatMap((ch) =>
+    ch.sections.map((s) => ({ ...s, name: ch.name })),
+  );
+  const selected = sections.findIndex((s) => s.key === readerKey);
+  const index = selected >= 0 ? selected : 0;
+  const s = sections[index],
+    l = s.lesson;
+  const chapter = sy.chapters.find((ch) => ch.name === s.name);
+  const pending = chapter.sections.filter((part) => !part.lesson);
+  const groups = sy.clusters.filter((g) => g.ids.length > 1);
+  return `<section class="box"><small>范围内去重正文 ${sy.count} 段 · ${sections.length} 节 · 已精讲 ${sections.filter((x) => x.lesson).length} 节</small>
+ <h2>${h(s.name)} · ${h(s.rows[0].title)}</h2>
+ <label>课程目录<select id="readerIndex">${sections.map((part, i) => `<option value="${i}" ${index === i ? "selected" : ""}>${h(part.name)} · 第 ${i + 1} 节 · ${h(part.rows[0].title)}${part.lesson ? " · 已精讲" : ""}</option>`).join("")}</select></label>
+ <p>先按原资料顺序理解概念，再做题。每节最多 8 段，摘录不代替全文；只含作业时请补充教材。</p>
+ ${list.ai && pending.length ? `<div class="row">${l ? "" : btn("从本节开始精讲", "writeOne", index)}${btn("连续编写本章 · 余 " + pending.length + " 节", "writeChapter", index, "ghost")}</div>` : ""}
+ </section>
+ <article>${s.bridge ? "<small>接上节：" + h(s.bridge) + "</small>" : ""}
+ ${l ? `<small>AI 串讲 · 基于每段前 350 字，请对照下方资料</small><h2>${h(l.goal)}</h2><p>${h(l.basics)}</p><h3>从原理到步骤</h3><p>${h(l.steps)}</p><h3>跟做示例</h3><p>${h(l.example)}</p><aside class="tip">${h(l.pitfall)}</aside>` : "<h3>本节原文导学</h3>"}
+ ${s.rows.map((r) => `<h3>${["概念", "理解", "示例", "练习"][r.rank]} · ${h(r.title)}</h3><p>${h(r.excerpt)}</p>${ref(c.pages[r.id])}${btn("追问与自测", "tutor", r.id, "link")}`).join("")}
+ <h3>合上资料，试着回答</h3><p>${h(l?.recall || "用自己的话解释「" + s.rows[0].title + "」，再举一个能用它解决的问题。")}</p>
+ <div class="row">${index ? btn("上一节", "readPart", index - 1, "ghost") : ""}${index + 1 < sections.length ? btn("下一节", "readPart", index + 1) : btn("查看盲区", "radar")}</div></article>
+ <section class="box"><h2>全课题型地图</h2><p>按任务线索和关键词归组 · ${groups.length} 组重复考法，${sy.clusters.length - groups.length} 条单独线索。计数为材料段数，不是考试概率。</p>
+ ${sy.clusters.map((g) => `<details><summary>${h(g.name)} · ${g.ids.length} 段</summary><p>${h(g.tip)}</p>${list.ai && g.ids.length > 1 ? btn("归纳代表题解法", "groupMethods", sy.clusters.indexOf(g)) : ""}${g.ids.map((id) => btn("第 " + (id + 1) + " 段", "tutor", id, "link")).join("")}</details>`).join("")}
+ </section>`;
+}
+let readerKey;
+async function readerAction(a, id) {
+  const sy = c.syllabus;
+  if (a === "groupMethods") {
+    const ids = sy.clusters[id].ids.slice(0, 3);
+    if (
+      !confirm(
+        "发送本组前 " +
+          ids.length +
+          " 段（各最多1600字）给配置的模型归纳方法？",
+      )
+    )
+      return;
+    sectionId = ids[0];
+    tutorCourse = c.id;
+    return action("compareMethods", { id: sectionId, ids }, "tutor");
+  }
+  if (!sy?.count) return show("reader");
+  const part = sy.chapters.flatMap((ch) => ch.sections)[id];
+  readerKey = part.key;
+  if (a === "readPart") return show("reader");
+  const chapter = sy.chapters.find((ch) => ch.sections.includes(part));
+  const todo = (a === "writeOne" ? [part] : chapter.sections).filter(
+    (s) => !s.lesson,
+  );
+  if (
+    !confirm(
+      "将分 " +
+        todo.length +
+        " 次发送本节或本章的标题、上节末主题及每段前350字给配置的模型。每节自动保存，刷新可中止后续请求。继续？",
+    )
+  )
+    return;
+  for (const [i, s] of todo.entries()) {
+    $("#busy").textContent =
+      "编写教材 " + (i + 1) + " / " + todo.length + " · 已完成部分自动保存";
+    await action("writeSection", { key: s.key }, "reader");
+  }
 }

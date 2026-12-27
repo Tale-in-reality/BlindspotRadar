@@ -1,4 +1,5 @@
 import { pathway, reviseDiagnosis } from "./pathway.js";
+import { syllabus } from "./reader.js";
 import { teach,tutorView,comparisonView } from "./tutor-session.js";
 import { pageLinks } from "./word-links.js";
 import { exportEvidence, previewEvidence, applyEvidence, undoEvidence, rename } from "./exchange.js";
@@ -160,6 +161,7 @@ function view(c, library = false, calculated, browse = false) {
       hidePreview: matches(p.text.slice(0, 90)).length > 0,
     })),
     comparison: library || practicing ? undefined : comparisonView(c,blocked),
+    syllabus: library || practicing ? undefined : syllabus(c,blocked),
     tutorials: library || practicing ? undefined : tutorView(c,blocked),
     overview: c.overview,
     papers: library ? undefined : paperEvidence(c),
@@ -304,6 +306,8 @@ async function update(c, b) {
   const p = Number.isInteger(b.id) ? c.pages[b.id] : null,
     L = c.lessons[c.active];
   switch (b.action) {
+    case "verifiedTask":
+    case "writeSection":
     case "compareMethods":
     case "textbook":
     case "explain":

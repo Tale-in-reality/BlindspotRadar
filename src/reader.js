@@ -1,0 +1,312 @@
+import { directSteps } from "./tutor.js";
+import { verifiedTask } from "./verify-task.js";
+import { hash, roleOf, revision, topicInfo, labelOf } from "./topics.js";
+import { methods } from "./methods.js";
+import { matches } from "./questions.js";
+import { ask } from "./model.js";
+
+export function source(c, p, blocked, file) {
+  if (!p?.on || p.unverified || !c.groups.length) return;
+  const f = file ?? c.files.find((x) => !x.duplicate && x.id === p.file);
+  if (
+    !f ||
+    f.failed ||
+    f.hold ||
+    f.overlap ||
+    f.duplicate ||
+    roleOf(f) === "答案" ||
+    blocked(p.text)
+  )
+    return;
+  if (
+    p.text.trim().length < 8 ||
+    /^(?:课件页|课堂习题).*见配图/.test(p.text.trim())
+  )
+    return;
+  return p.text.slice(0, 1600);
+}
+
+const specialized = [
+  [
+    /消除.{0,20}左递归/,
+    "消除左递归",
+    "分出递归与非递归分支，检查递归是否消失。",
+  ],
+  [
+    /(?:提取|消除).{0,10}左公共因子/,
+    "提取左公共因子",
+    "圈出相同开头，只把不同的尾部放入新分支。",
+  ],
+  [
+    /构造SELECT/i,
+    "构造 SELECT 集",
+    "逐条检查候选式能否推出空串，再决定是否并入 FOLLOW。",
+  ],
+  [
+    /给出输入串.*LL/i,
+    "预测分析过程",
+    "按输入符号查表，记录栈、剩余输入和使用的产生式。",
+  ],
+  [
+    /^(?![\s\S]*分析表)(?=[\s\S]*LL\s*[(（]1[）)])(?=[\s\S]*(?:验证|证明|是否|判断|吗|说明))/i,
+    "LL(1) 条件判定",
+    "分别列出同一左部各候选式的 SELECT 集，检查是否两两不交。",
+  ],
+  [
+    /^(?![\s\S]*FOLLOW)(?=[\s\S]*FIRST)(?=[\s\S]*(?:求|给出|构造))/i,
+    "求 FIRST 集",
+    "从左到右检查可空前缀；整串可空才加入空串。",
+  ],
+  [
+    /^(?![\s\S]*FIRST)(?=[\s\S]*FOLLOW)(?=[\s\S]*(?:求|给出|构造))/i,
+    "求 FOLLOW 集",
+    "查看紧随其后的串，后缀可空时传递左部 FOLLOW，迭代至稳定。",
+  ],
+];
+const cues = [
+  [/比较|区别|异同|对比/, "比较", "按同一维度分别列出条件与结论。"],
+  [/证明|试证/, "证明", "写出前提和待证结论，逐步标注依据。"],
+  [/计算|求出|求解|算出/, "计算", "列已知量与单位，选公式，代入后反算。"],
+  [/构造|设计|画出|绘制/, "构造", "明确输入输出，再用边界例子检验结果。"],
+  [/判断|是否|正确的是|错误的是/, "判断", "找必要条件，再尝试构造反例。"],
+  [/解释|简述|说明|为什么|什么是/, "解释", "先定义对象，再说明条件和因果。"],
+];
+const task =
+  /[?？]|选择题|填空题|简答题|练习|习题|例题|单选|多选|试求|试写|试画|试述|请|求出|试证|判断|画出|简述|证明|求解|计算下列|计算题|如何|写出|试推导|构造下列|比较下列|计算.{0,16}[，。]|求值/;
+function features(text) {
+  const words =
+    text
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(
+        /(?:简答题|单选题|选择题|下列|以下|其中|正确|错误|的是|计算|比较|简述|什么是|请问|判断|是否|试求|答案|题目)/gu,
+        " ",
+      )
+      .match(/[a-z]{2,}|[一-龥]{2,}/g) || [];
+  return new Set(
+    words
+      .flatMap((w) =>
+        /^[a-z]/.test(w)
+          ? [w]
+          : Array.from({ length: w.length - 1 }, (_, i) => w.slice(i, i + 2)),
+      )
+      .slice(0, 80),
+  );
+}
+// Use a fixed representative and inverted index: avoid chaining unrelated
+// tasks through a single broad question, and never merge on format alone.
+function cluster(rows) {
+  const index = new Map(),
+    groups = [];
+  for (const { p, topic } of rows) {
+    const specific = specialized.find(([re]) => re.test(p.text));
+    const cue = specific || cues.find(([re]) => re.test(p.text));
+    const method = !specific && topic.method && methods[topic.method];
+    const kind = specific ? cue[1] : method ? method[0] : cue?.[1] || "待辨析";
+    const tokens = features(p.text.slice(0, 300)),
+      counts = new Map();
+    const keys =
+      specific || method
+        ? ["!" + kind]
+        : [...tokens].map((w) => kind + ":" + w);
+    for (const key of keys)
+      for (const g of index.get(key) || [])
+        counts.set(g, (counts.get(g) || 0) + 1);
+    let group,
+      best = 0;
+    for (const [g, n] of counts) {
+      const score = n / (g.size + keys.length - n);
+      if (
+        score > best &&
+        (method ||
+          specific ||
+          (n >= 2 && score >= 0.22) ||
+          (score === 1 && n > 0))
+      ) {
+        group = g;
+        best = score;
+      }
+    }
+    if (!group) {
+      group = {
+        name: method || specific ? kind : kind + " · " + topic.name,
+        tip: method
+          ? method[3]
+          : cue?.[2] || "先标出题目要求和限制，再与原文对照。",
+        ids: [],
+        size: keys.length,
+      };
+      groups.push(group);
+      for (const key of keys) {
+        if (!index.has(key)) index.set(key, []);
+        const list = index.get(key);
+        if (list.length < 80) list.push(group);
+      }
+    }
+    group.ids.push(p.id);
+  }
+  return groups.sort((a, b) => b.ids.length - a.ids.length);
+}
+
+// Recheck cached model drafts too: an earlier bad derivation must not survive reload.
+function groundedLesson(c, rows, lesson, blocked) {
+  if (!lesson || blocked(JSON.stringify(lesson))) return;
+  const texts = rows.map((r) => c.pages[r.id].text.slice(0, 350));
+  const out = { ...lesson };
+  if (texts.some((t) => directSteps(t))) {
+    out.steps =
+      "消除直接左递归：把能结束递归的分支放在原符号下，用新符号表示重复后缀。再检查公共前缀。";
+    out.example =
+      "本地演算（另举一例）：" +
+      directSteps("消除左递归\nA→Aa|b") +
+      "。从 b 出发，每重复一次就追加一个 a。";
+    out.pitfall = "这一步不能消除间接左递归，也不能保证适用于预测分析。";
+    if (texts.some((t) => /LL[（(]1|FOLLOW/.test(t))) {
+      out.steps +=
+        " FIRST 记录能出现在串首的终结符，可空时含 ε；FOLLOW 记录能紧跟非终结符的终结符或结束标记。每个候选式先取 FIRST 去掉 ε，可空时再并入左部 FOLLOW，得到 SELECT。";
+      out.pitfall +=
+        " 判断 LL(1) 要看同一左部不同候选式的 SELECT 是否两两不交。";
+    }
+  } else if (texts.length === 1) {
+    const ordered = texts[0].match(
+      /(?:^|\n)[（(]1[)）][\s\S]*?\n[（(]2[)）][^\n]*/,
+    )?.[0];
+    if (ordered && /请求打印/.test(ordered))
+      out.steps = "原文步骤：" + ordered.trim();
+  }
+  if (
+    !blocked(JSON.stringify(out)) &&
+    !Object.values(out).some((x) => matches(x).length)
+  )
+    return out;
+}
+export function syllabus(c, blocked) {
+  if (!c.groups.length) return;
+  const files = new Map(
+      c.files.filter((f) => !f.duplicate).map((f) => [f.id, f]),
+    ),
+    items = [],
+    seen = new Set(),
+    questions = [];
+  for (const p of c.pages) {
+    const text = source(c, p, blocked, files.get(p.file));
+    if (!text || matches(p.text).length) continue;
+    const role = roleOf(files.get(p.file)),
+      topic = topicInfo(c, p);
+    const heading = text.trim().match(/^\d+\.\d+\s*([^\n]{2,30})/);
+    if (heading && !topic.method && !labelOf(c, p))
+      topic.name = heading[1].trim();
+    if (topic.name.includes("简答题"))
+      topic.name = text.split("\n")[1]?.slice(0, 26) || topic.name;
+    const exercise =
+      ["作业", "试卷"].includes(role) ||
+      task.test(text.replace(/哪位同学来.*[？?]?/g, ""));
+
+    const stamp = hash(p.ch, p.text.trim());
+    if (seen.has(stamp)) continue;
+    seen.add(stamp);
+    if (exercise) questions.push({ p, topic });
+    const lines = text
+      .split(/[。\n]/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 8);
+    const body =
+      lines.find((s) =>
+        /定义|称为|是指|作用是|包括|步骤|首先|原理|用于/.test(s),
+      ) ||
+      lines[0] ||
+      text;
+    const rank = exercise
+      ? 3
+      : /例\s*\d|例如|举例/.test(text)
+        ? 2
+        : /定义|基本概念|称为|是指|概述/.test(text)
+          ? 0
+          : 1;
+    items.push({
+      canVerify: Boolean(
+        verifiedTask(text, c.tutorials?.[revision(p)]?.exercises),
+      ),
+      id: p.id,
+      ch: p.ch ?? null,
+      rank,
+      title: topic.name,
+      excerpt: body.slice(0, 180),
+    });
+  }
+  const chapters = [];
+  for (const [ch, parts] of [...Map.groupBy(items, (x) => x.ch)].sort(
+    ([a], [b]) => (a ?? Infinity) - (b ?? Infinity),
+  )) {
+    // Retain lecture order: a later definition may depend on an earlier example.
+    parts.sort((a, b) => Number(a.rank === 3) - Number(b.rank === 3));
+    const sections = [];
+    for (let i = 0; i < parts.length; i += 8) {
+      const rows = parts.slice(i, i + 8),
+        prev = parts[i - 1];
+      const key = hash(
+        "reader1",
+        prev && [revision(c.pages[prev.id]), prev.title],
+        rows.map((r) => [revision(c.pages[r.id]), r.rank, r.title]),
+      );
+      const lesson = c.reader?.[key];
+      sections.push({
+        key,
+        rows,
+        bridge: prev?.title,
+        lesson: groundedLesson(c, rows, lesson, blocked),
+      });
+    }
+    chapters.push({ name: ch ? "第 " + ch + " 章" : "未标章号", sections });
+  }
+  return { chapters, clusters: cluster(questions), count: items.length };
+}
+
+export async function writeSection(c, key, blocked) {
+  const sections = syllabus(c, blocked).chapters.flatMap((x) => x.sections);
+  const section = sections.find((s) => s.key === key);
+  if (!section) throw Error("章节已变化，请刷新");
+  if (section.lesson) return;
+  const fields = ["goal", "basics", "steps", "example", "pitfall", "recall"];
+  const schema = {
+    type: "object",
+    required: fields,
+    properties: Object.fromEntries(fields.map((k) => [k, { type: "string" }])),
+    additionalProperties: false,
+  };
+  const input = {
+    上节末主题: section.bridge,
+    本节: section.rows.map((r) => ({
+      主题: r.title,
+      正文: c.pages[r.id].text.slice(0, 350),
+    })),
+  };
+  const result = await ask(
+    "把本节全部材料串成连贯速成教材，面向没听过课的人，不按页罗列。goal写要解决的实际问题，basics从零解释前置概念和符号，未提供上节时不得假设学过任何内容，steps从原因到操作逐步讲解，example用简单新例演示，不解作业原题，pitfall给反例与适用边界，recall给一道闭卷复述问题。若只有题干，明确缺少依据，不能编造老师答案。每项最多150字。",
+    JSON.stringify(input),
+    schema,
+    1200,
+  );
+  if (
+    !result ||
+    fields.some(
+      (k) =>
+        typeof result[k] !== "string" ||
+        !result[k].trim() ||
+        result[k].length > 650,
+    )
+  )
+    throw Error("本节讲解不完整，请重试");
+  const lesson = Object.fromEntries(fields.map((k) => [k, result[k].trim()]));
+  if (
+    blocked(JSON.stringify(lesson)) ||
+    fields.some((k) => matches(lesson[k]).length)
+  )
+    throw Error("与保留题或本地题库重叠");
+  c.reader = Object.fromEntries(
+    sections.filter((s) => s.lesson).map((s) => [s.key, s.lesson]),
+  );
+  const safe = groundedLesson(c, section.rows, lesson, blocked);
+  if (!safe) throw Error("结果与保留题重叠");
+  c.reader[key] = safe;
+}

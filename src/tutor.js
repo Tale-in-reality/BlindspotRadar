@@ -307,8 +307,14 @@ export async function variation(text, old = []) {
     );
     const check = await verify(text, candidate);
     const result = audit(text, candidate, check, old);
-    if (typeof result !== "string") return result;
-    reason = result;
+    if (typeof result !== "string") {
+      if (
+        !result.relocated &&
+        !/无法确定|无法判断|存在歧义|资料不足|不唯一/.test(check.reason)
+      )
+        return result;
+      reason = "证据未逐字匹配或复答仍有歧义";
+    } else reason = result;
   } catch {
     reason = "模型不可用或返回内容不完整";
   }
