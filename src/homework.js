@@ -166,8 +166,17 @@ export function homework(c) {
       : [];
     const candidates = [...direct, ...(group ? keys.get(group) || [] : [])];
     const possible = new Set(candidates.map((x) => normalize(x.answer)));
+    const decision = c.answerReviews?.[q.id];
+    const fingerprint = hash(
+      q.id,
+      candidates.map((a) => a.id).sort(),
+      (group ? qs.get(group) : []).map((x) => x.id).sort(),
+    );
     const selected = c.answerLinks?.[q.id];
-    const chosen = candidates.find((x) => x.id === selected);
+    const stale =
+      selected != null &&
+      (decision ? decision.fingerprint !== fingerprint : possible.size > 1);
+    const chosen = !stale && candidates.find((x) => x.id === selected);
     const ambiguous =
       group && qs.get(group).length > 1 && candidates.length > direct.length;
     const status =
@@ -185,13 +194,36 @@ export function homework(c) {
                   ? "待确认"
                   : "暂无答案";
     const { answer, ...rest } = q;
-    return { ...rest, status, confirmed: chosen?.id, candidates };
+    return {
+      ...rest,
+      status,
+      confirmed: chosen?.id,
+      candidates,
+      fingerprint,
+      conflict: possible.size > 1 || Boolean(ambiguous) || stale,
+      review:
+        !stale && decision?.fingerprint === fingerprint ? decision : undefined,
+    };
   });
 }
-export function linkAnswer(c, id, choice) {
+export function linkAnswer(c, id, choice, note = "", fingerprint) {
   const q = homework(c).find((x) => x.id === id);
   if (!q || (choice !== null && !q.candidates.some((x) => x.id === choice)))
     throw Error("答案或题目来源已变化，请重新核对");
+  if (
+    typeof note !== "string" ||
+    note.length > 240 ||
+    (fingerprint !== undefined && q.fingerprint !== fingerprint)
+  )
+    throw Error("复核依据过长或候选已变化，请刷新");
+  c.answerReviews ??= {};
+  if (choice === null) delete c.answerReviews[id];
+  else
+    c.answerReviews[id] = {
+      fingerprint: q.fingerprint,
+      note: note.trim(),
+      at: Date.now(),
+    };
   c.answerLinks ??= {};
   c.answerLinks[id] = choice;
 }

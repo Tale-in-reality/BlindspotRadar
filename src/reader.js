@@ -64,9 +64,9 @@ const specialized = [
   ],
 ];
 const cues = [
-  [/比较|区别|异同|对比/, "比较", "按同一维度分别列出条件与结论。"],
+  [/比较|区别|异同|对比|区分|辨析/, "比较", "按同一维度分别列出条件与结论。"],
   [/证明|试证/, "证明", "写出前提和待证结论，逐步标注依据。"],
-  [/计算|求出|求解|算出/, "计算", "列已知量与单位，选公式，代入后反算。"],
+  [/计算|求出|求解|算出|求值/, "计算", "列已知量与单位，选公式，代入后反算。"],
   [/构造|设计|画出|绘制/, "构造", "明确输入输出，再用边界例子检验结果。"],
   [/判断|是否|正确的是|错误的是/, "判断", "找必要条件，再尝试构造反例。"],
   [/解释|简述|说明|为什么|什么是/, "解释", "先定义对象，再说明条件和因果。"],
@@ -103,7 +103,15 @@ function cluster(rows) {
     const cue = specific || cues.find(([re]) => re.test(p.text));
     const method = !specific && topic.method && methods[topic.method];
     const kind = specific ? cue[1] : method ? method[0] : cue?.[1] || "待辨析";
-    const tokens = features(p.text.slice(0, 300)),
+    const tokens = features(
+        p.text
+          .slice(0, 300)
+          .replace(/(?:求出|算出|求解|计算出)/g, "计算")
+          .replace(/(?:对比|区分|辨析)/g, "比较")
+          .replace(/(?:高速缓冲存储器|快速缓存|高速缓存)/g, "Cache")
+          .replace(/(?:先进先出|先入先出)/g, "FIFO")
+          .replace(/(?:假脱机)/g, "SPOOLing"),
+      ),
       counts = new Map();
     const keys =
       specific || method

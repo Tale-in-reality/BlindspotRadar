@@ -178,7 +178,7 @@ function taskRow(t) {
     return `<li class="break"><time>${fmtTime(t.start)}</time>休息与机动 · ${t.minutes} 分钟</li>`;
   return `<li class="task"><time>${fmtTime(t.start)}<br><em>${fmtTime(t.end)}</em></time>
     <div><h3>${rankBadge(t)}${h(t.title)}</h3>
-    <p>${h(t.reason)}</p>${bridgeNote(t)}<em>${t.minutes} 分钟 · ${t.finish}</em></div>
+    <p>${h(t.reason)}</p>${t.focus?compactReading(t.focus.pages):""}${bridgeNote(t)}<em>${t.minutes} 分钟 · ${t.finish}</em></div>
     <div>${t.review ? scheduledReview(t) : starter(t)}
     ${t.canPractice ? "" : btn("已复述", "finish", t.topic, "link")}</div></li>`;
 }
@@ -205,6 +205,8 @@ function planView() {
       <label>每天可用时段 · 开始<input type="time" required name="start" value="${timeInput(settings.start)}"></label>
       <label>结束<input type="time" required name="end" value="${timeInput(settings.end)}"></label>
     </div>
+    <label><input type="checkbox" name="focus" ${settings.focus?"checked":""}> 零基础突击：合并同义标题，按卷面、作业、重点和错题证据优先精读</label>
+    <p class="muted">按每分钟相对收益安排，先补必要前置，时间包含精读、练习与休息。不是成绩预测。未纳入的材料仍可在整章复习中查看。</p>
     <div class="row"><div class="tools">${[90, 240, 900].map((n) => btn(n === 900 ? "15 小时" : n + " 分钟", "budget", n, "ghost")).join("")}</div><button>${plan ? "按剩余时间重排" : "生成复习路线"} →</button></div></form>
     <p class="muted">共享上限对本机所有课程生效，保存后优先排较早考试的课程。已用时间和休息都占用当日额度。练习按打开题目至提交的时间向上取整到分钟，离开过页面时可手动填写。</p>
   </section>
@@ -282,6 +284,7 @@ function radarView() {
 }
 function planConfig(f) {
   return {
+    focus:f.has("focus"),
     exam: new Date(f.get("exam")).getTime(),
     budget: +f.get("budget"),
     goal: +f.get("goal"),

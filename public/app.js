@@ -380,6 +380,7 @@ document.onclick = (e) => {
     id = Number(b.dataset.id);
   run(
     async () => {
+      if(a==="transfer")return compareCourses();
       if(["readPart","writeOne","writeChapter","groupMethods"].includes(a))return readerAction(a,id);
       if(a==="reader")return show("reader");
       if (a==="tutor"){
@@ -505,7 +506,7 @@ document.onclick = (e) => {
       }
       return action(a, { id });
     },
-    a === "overview" || a === "ai" || (list.ai && tutorActions.includes(a) && a!=="checkVariation"),
+    a === "transfer" || a === "overview" || a === "ai" || (list.ai && tutorActions.includes(a) && a!=="checkVariation"),
   );
 };
 document.onsubmit = (e) => {

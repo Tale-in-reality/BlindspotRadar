@@ -1,4 +1,6 @@
 import { pathway, reviseDiagnosis } from "./pathway.js";
+import { concepts } from "./focus.js";
+import { transfer } from "./transfer.js";
 import { syllabus } from "./reader.js";
 import { teach,tutorView,comparisonView } from "./tutor-session.js";
 import { pageLinks } from "./word-links.js";
@@ -144,6 +146,7 @@ function view(c, library = false, calculated, browse = false) {
   );
   const blocked = isolation(c.files);
   const topics = library ? [] : (calculated ?? analyze(c));
+  const sy = library || practicing ? undefined : syllabus(c,blocked);
   const visibleClips = c.clips?.filter(x => !hidden.has(x.file) && !blocked(JSON.stringify(x)));
   const validRefs = new Set(c.pages.filter((p) => p.on).map(revision));
   return {
@@ -161,7 +164,8 @@ function view(c, library = false, calculated, browse = false) {
       hidePreview: matches(p.text.slice(0, 90)).length > 0,
     })),
     comparison: library || practicing ? undefined : comparisonView(c,blocked),
-    syllabus: library || practicing ? undefined : syllabus(c,blocked),
+    syllabus: sy,
+    concepts: sy ? concepts(c,sy) : undefined,
     tutorials: library || practicing ? undefined : tutorView(c,blocked),
     overview: c.overview,
     papers: library ? undefined : paperEvidence(c),
@@ -306,6 +310,13 @@ async function update(c, b) {
   const p = Number.isInteger(b.id) ? c.pages[b.id] : null,
     L = c.lessons[c.active];
   switch (b.action) {
+    case "transfer": {
+      if(typeof b.other!=="string"||!b.other||b.other===c.id)throw Error("请选择另一门课");
+      const other=read(b.other);
+      const result=await transfer(c,other);
+      if(read(c.id)?.version!==c.version||read(b.other)?.version!==other.version)throw Error("资料已变化，请重新比较");
+      return result;
+    }
     case "verifiedTask":
     case "writeSection":
     case "compareMethods":
@@ -333,7 +344,7 @@ async function update(c, b) {
       return { version: c.version, markdown };
     }
     case "linkAnswer":
-      linkAnswer(c, b.question, b.choice);
+      linkAnswer(c, b.question, b.choice,b.note,b.fingerprint);
       break;
     case "plan":
       if (!c.groups.length) throw Error("请先确认复习范围");

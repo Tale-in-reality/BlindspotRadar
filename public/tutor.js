@@ -184,7 +184,9 @@ function readerView() {
   const chapter = sy.chapters.find((ch) => ch.name === s.name);
   const pending = chapter.sections.filter((part) => !part.lesson);
   const groups = sy.clusters.filter((g) => g.ids.length > 1);
-  return `<section class="box"><small>范围内去重正文 ${sy.count} 段 · ${sections.length} 节 · 已精讲 ${sections.filter((x) => x.lesson).length} 节</small>
+  return (
+    compactOverview() +
+    `<section class="box"><small>范围内去重正文 ${sy.count} 段 · ${sections.length} 节 · 已精讲 ${sections.filter((x) => x.lesson).length} 节</small>
  <h2>${h(s.name)} · ${h(s.rows[0].title)}</h2>
  <label>课程目录<select id="readerIndex">${sections.map((part, i) => `<option value="${i}" ${index === i ? "selected" : ""}>${h(part.name)} · 第 ${i + 1} 节 · ${h(part.rows[0].title)}${part.lesson ? " · 已精讲" : ""}</option>`).join("")}</select></label>
  <p>先按原资料顺序理解概念，再做题。每节最多 8 段，摘录不代替全文；只含作业时请补充教材。</p>
@@ -195,9 +197,10 @@ function readerView() {
  ${s.rows.map((r) => `<h3>${["概念", "理解", "示例", "练习"][r.rank]} · ${h(r.title)}</h3><p>${h(r.excerpt)}</p>${ref(c.pages[r.id])}${btn("追问与自测", "tutor", r.id, "link")}`).join("")}
  <h3>合上资料，试着回答</h3><p>${h(l?.recall || "用自己的话解释「" + s.rows[0].title + "」，再举一个能用它解决的问题。")}</p>
  <div class="row">${index ? btn("上一节", "readPart", index - 1, "ghost") : ""}${index + 1 < sections.length ? btn("下一节", "readPart", index + 1) : btn("查看盲区", "radar")}</div></article>
- <section class="box"><h2>全课题型地图</h2><p>按任务线索和关键词归组 · ${groups.length} 组重复考法，${sy.clusters.length - groups.length} 条单独线索。计数为材料段数，不是考试概率。</p>
+ ${transferPanel()}<section class="box"><h2>全课题型地图</h2><p>按任务线索和关键词归组 · ${groups.length} 组重复考法，${sy.clusters.length - groups.length} 条单独线索。计数为材料段数，不是考试概率。</p>
  ${sy.clusters.map((g) => `<details><summary>${h(g.name)} · ${g.ids.length} 段</summary><p>${h(g.tip)}</p>${list.ai && g.ids.length > 1 ? btn("归纳代表题解法", "groupMethods", sy.clusters.indexOf(g)) : ""}${g.ids.map((id) => btn("第 " + (id + 1) + " 段", "tutor", id, "link")).join("")}</details>`).join("")}
- </section>`;
+ </section>`
+  );
 }
 let readerKey;
 async function readerAction(a, id) {
@@ -237,4 +240,77 @@ async function readerAction(a, id) {
       "编写教材 " + (i + 1) + " / " + todo.length + " · 已完成部分自动保存";
     await action("writeSection", { key: s.key }, "reader");
   }
+}
+const readingCache = new WeakMap();
+function readingIndex(sy) {
+  if (!sy) return new Map();
+  if (!readingCache.has(sy))
+    readingCache.set(
+      sy,
+      new Map(
+        sy.chapters.flatMap((ch) =>
+          ch.sections.flatMap((s) => s.rows.map((r) => [r.id, r])),
+        ),
+      ),
+    );
+  return readingCache.get(sy);
+}
+function compactReading(picks) {
+  const rows = readingIndex(c.syllabus);
+  const entries = picks
+    .map((p) => ({ kind: p.kind, row: rows.get(p.id) }))
+    .filter((p) => p.row);
+  if (!entries.length) return "";
+  return `<details><summary>精读与自检 · ${entries.length} 段</summary>
+ ${entries.map(({ kind, row }) => `<h4>${h(kind)} · ${h(row.title)}</h4><p>${h(row.excerpt)}</p>${ref(c.pages[row.id])}${btn("本段精讲与自测", "tutor", row.id, "link")}`).join("")}
+ <p>先用一句话概括，再说出成立条件。合上原文后举一个反例。只有题目时先补充讲义，不把题干当成结论。</p></details>`;
+}
+function compactOverview() {
+  const units = c.concepts || [];
+  if (!units.length) return "";
+  return `<section class="box"><small>按标题、概念别名和题型整理 · ${units.length} 个候选单元</small>
+ <div class="row"><h2>知识单元速读</h2>${btn("按剩余时间排课", "plan")}</div>
+ <p>不必逐页翻完。选择一个单元，先读定义和例子，再试着独立回答。时间紧时到突击计划勾选「零基础突击」。</p>
+ <select id="conceptPick" aria-label="知识单元">${units.map((u, i) => `<option value="${i}">${h(u.chapter)} · ${h(u.name)}（${u.ids.length} 段）</option>`).join("")}</select>
+ <div id="unitReading">${compactReading(units[0].picks)}</div></section>`;
+}
+document.addEventListener("change", (e) => {
+  if (e.target.id === "conceptPick")
+    $("#unitReading").innerHTML = compactReading(
+      c.concepts[+e.target.value].picks,
+    );
+  if (e.target.id === "otherCourse") $("#transferResult").innerHTML = "";
+});
+function transferPanel() {
+  const choices = list.courses.filter((x) => x.id !== c.id);
+  if (!list.ai || !choices.length || !c.syllabus?.clusters.length) return "";
+  return `<section class="box"><h2>跨课找相似解法</h2><label>对照课程<select id="otherCourse">${choices.map((x) => `<option value="${h(x.id)}">${h(x.name)}</option>`).join("")}</select></label>
+ ${btn("比较两课方法", "transfer")}<div id="transferResult"></div></section>`;
+}
+async function compareCourses() {
+  const select = $("#otherCourse"),
+    other = select.value;
+  if (
+    !confirm(
+      "将两课各最多20个候选组的标题和代表段前72字发送给配置的模型？只展示候选，不合并成绩。",
+    )
+  )
+    return;
+  const result = await api("action", {
+    course: c.id,
+    version: c.version,
+    action: "transfer",
+    other,
+  });
+  if (select.value !== other) return;
+  $("#transferResult").innerHTML =
+    `<p>本次比较 ${result.counts.join(" / ")} 组 · AI 建议，先核对两边题意</p>` +
+    (result.pairs
+      .map(
+        (pair) => `<article><h3>${h(pair.skill)}</h3>
+ <p>共用操作：${h(pair.shared)}</p><p>迁移边界：${h(pair.difference)}</p>
+ ${pair.refs.map((r, i) => `<p>${i ? "对照课" : "本课"} #${r.page + 1} · ${h(r.name)}：${h(r.quote)}</p>`).join("")}</article>`,
+      )
+      .join("") || "<p>未找到有双侧原文支持的共同解法。不要强行套用。</p>");
+  $("#transferResult").scrollIntoView();
 }
