@@ -134,6 +134,11 @@ export function searchCourse(c, query, blocked) {
   if (!c.id || c.version === undefined || !cache || cache.key !== key) {
     const rows = [],
       postings = new Map();
+    const aliases = new Map();
+    const link = (a, b) => {
+      if (!aliases.has(a)) aliases.set(a, new Set());
+      aliases.get(a).add(b);
+    };
     let size = 0;
     for (const page of visible) {
       for (const [quote] of page.text
@@ -142,6 +147,12 @@ export function searchCourse(c, query, blocked) {
         if (size >= 3000000 || rows.length >= 40000) break;
         if (/参考答案|正确答案|我的答案|得分/.test(quote)) continue;
         const norm = clean(quote);
+        for (const m of norm.matchAll(
+          /([\p{Script=Han}]{2,14}|[a-z][a-z0-9-]{1,18})(?:简称为?|又称为?|或称为?|也称为?|别名[:：]?|\()([a-z][a-z0-9-]{1,18}|[\p{Script=Han}]{2,12})(?=\)|[，,。；]|$)/gu,
+        )) {
+          link(m[1], m[2]);
+          link(m[2], m[1]);
+        }
         size += quote.length;
         const id = rows.length;
         rows.push({ id: page.id, quote, norm });
@@ -155,33 +166,50 @@ export function searchCourse(c, query, blocked) {
       key,
       rows,
       postings,
+      aliases,
       truncated: size >= 3000000 || rows.length >= 40000,
     };
   }
   const { rows, postings, truncated } = cache;
   const scores = new Map(),
     needle = clean(query);
-  for (const term of tokens(needle)) {
+  const expanded = new Set();
+  for (const [name, variants] of cache.aliases) {
+    if (variants.size === 1 && needle.includes(name) && expanded.size < 6)
+      expanded.add([...variants][0]);
+  }
+  // Sparse term vectors: add cosine similarity and only expand explicit aliases.
+  const terms = tokens([needle, ...expanded].join(" "));
+  const norms = new Map();
+  for (const term of terms) {
     const hits = postings.get(term) || [];
-    for (const id of hits)
+    for (const id of hits) {
+      norms.set(id, (norms.get(id) || 0) + 1);
       scores.set(
         id,
         (scores.get(id) || 0) + Math.log(1 + rows.length / hits.length),
       );
+    }
   }
   const seen = new Set(),
     hits = [];
   for (const [id, row] of rows.entries()) {
     const exact = row.norm.includes(needle);
-    if (!exact && !scores.has(id)) continue;
+    const alias = [...expanded].find((x) => row.norm.includes(x));
+    if (!exact && !alias && !scores.has(id)) continue;
+    const cosine =
+      (norms.get(id) || 0) /
+      Math.sqrt(Math.max(1, terms.size * tokens(row.norm).size));
     if (seen.has(row.norm)) continue;
     seen.add(row.norm);
     hits.push({
       id: row.id,
       quote: row.quote,
       exact,
+      alias,
       score:
-        (exact ? 10000 : 0) +
+        (exact ? 10000 : alias ? 1000 : 0) +
+        cosine * 8 +
         (scores.get(id) || 0) / Math.sqrt(1 + row.norm.length / 100),
     });
   }

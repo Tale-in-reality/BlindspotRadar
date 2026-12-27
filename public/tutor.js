@@ -256,10 +256,12 @@ function readerView() {
   const pending = chapter.sections.filter((part) => !part.lesson);
   const groups = sy.clusters.filter((g) => g.ids.length > 1);
   return (
+    todayPanel(sections) +
     knowledgePanel() +
     compactOverview() +
     `<section class="box"><small>范围内去重正文 ${sy.count} 段 · ${sections.length} 节 · 已精讲 ${sections.filter((x) => x.lesson).length} 节</small>
- <div class="row">${list.ai && sections.some((x) => !x.lesson) ? btn("生成全课速成教材", "writeCourse", index) : ""}${btn("导出全课 Markdown", "downloadBook", "", "ghost")}</div>
+ <p>全文精读进度：${sections.filter((x) => x.lesson?.deep).length}/${sections.length} 节 · 已存分块 ${sections.reduce((a, x) => a + x.done, 0)} · 待校对 ${c.pages.filter((p) => p.unverified).length} 段</p>
+ <div class="row">${list.ai && sections.some((x) => !x.lesson?.deep) ? btn("分块精读全课", "deepBook", index) : ""}${list.ai && sections.some((x) => !x.lesson) ? btn("生成全课速成教材", "writeCourse", index) : ""}${btn("导出全课 Markdown", "downloadBook", "", "ghost")}</div>
  <h2>${h(s.name)} · ${h(s.rows[0].title)}</h2>
  <label>课程目录<select id="readerIndex">${sections.map((part, i) => `<option value="${i}" ${index === i ? "selected" : ""}>${h(part.name)} · 第 ${i + 1} 节 · ${h(part.rows[0].title)}${part.lesson ? " · 已精讲" : ""}</option>`).join("")}</select></label>
  <p>先按原资料顺序理解概念，再做题。每节最多 8 段，摘录不代替全文；只含作业时请补充教材。</p>
@@ -281,7 +283,7 @@ function readerView() {
  ${s.requirements.map((r) => `<aside><b>${r.kind}</b> · ${h(r.quote)}${ref(c.pages[r.id])}</aside>`).join("")}
  ${s.ambiguous?.length ? "<p>定义有分歧，暂不自动引用：" + h(s.ambiguous.join("、")) + "</p>" : ""}
  ${s.background.map((d) => `<p>前置术语 · ${h(d.quote)}</p>${ref(c.pages[d.id])}`).join("")}
- ${l ? `<small>AI 串讲 · 基于每段前 350 字，请对照下方资料</small><h2>${h(l.goal)}</h2><p>${h(l.basics)}</p><h3>从原理到步骤</h3><p>${h(l.steps)}</p><h3>跟做示例</h3><p>${h(l.example)}</p><aside class="tip">${h(l.pitfall)}</aside>` : "<h3>本节原文导学</h3>"}
+ ${l ? `<small>AI 串讲 · ${l.deep ? "分块精读版" : "基于每段前 350 字"}，请对照下方资料</small><h2>${h(l.goal)}</h2><p>${h(l.basics)}</p><h3>从原理到步骤</h3><p>${h(l.steps)}</p><h3>跟做示例</h3><p>${h(l.example)}</p><aside class="tip">${h(l.pitfall)}</aside>` : "<h3>本节原文导学</h3>"}
  ${s.rows.map((r) => `<h3>${["概念", "理解", "示例", "练习"][r.rank]} · ${h(r.title)}</h3><p>${h(r.excerpt)}</p>${ref(c.pages[r.id])}${btn("追问与自测", "tutor", r.id, "link")}`).join("")}
  <h3>合上资料，试着回答</h3><p>${h(l?.recall || "用自己的话解释「" + s.rows[0].title + "」，再举一个能用它解决的问题。")}</p>
  <div class="row">${index ? btn("上一节", "readPart", index - 1, "ghost") : ""}${index + 1 < sections.length ? btn("下一节", "readPart", index + 1) : btn("查看盲区", "radar")}</div></article>
@@ -312,35 +314,43 @@ async function readerAction(a, id) {
   readerKey = part.key;
   if (a === "readPart") return show("reader");
   const chapter = sy.chapters.find((ch) => ch.sections.includes(part));
+  const deep = a === "deepBook";
   const todo = (
-    a === "writeCourse"
+    deep || a === "writeCourse"
       ? sy.chapters.flatMap((ch) => ch.sections)
       : a === "writeOne"
         ? [part]
         : chapter.sections
-  ).filter((s) => !s.lesson);
+  ).filter((s) => (deep ? !s.lesson?.deep : !s.lesson));
+  if (deep && todo.some((s) => s.chunks > 24))
+    throw Error("有单节超过52800字符，请先拆分后精读。");
+  const jobs = deep
+    ? todo.flatMap((s) => Array(s.chunks - s.done + 1).fill(s))
+    : todo;
   if (
     !confirm(
       (list.provider?.model || "当前模型") +
         " · " +
         (a === "writeCourse" ? "生成全课速成教材，已生成节将跳过。" : "") +
         "将分 " +
-        todo.length +
-        " 次发送各节的标题、上节末主题、两条回顾、最多四条术语原句及每段前350字给配置的模型。每节自动保存，刷新可中止后续请求。继续？",
+        jobs.length +
+        (deep
+          ? " 次请求，发送范围内全部可用正文（含练习）、所选标题和回顾，每块最多2260字符（含重叠）。将更新原有速读版。逐块保存，刷新暂停。继续？"
+          : " 次发送各节的标题、上节末主题、两条回顾、最多四条术语原句及每段前350字给配置的模型。每节自动保存，刷新可中止后续请求。继续？"),
     )
   )
     return;
-  for (const [i, s] of todo.entries()) {
+  for (const [i, s] of jobs.entries()) {
     readerKey = s.key;
     $("#busy").textContent =
-      "编写教材 " + (i + 1) + " / " + todo.length + " · 已完成部分自动保存";
+      "编写教材 " + (i + 1) + " / " + jobs.length + " · 已完成部分自动保存";
     try {
-      await action("writeSection", { key: s.key }, "reader");
+      await action("writeSection", { key: s.key, deep }, "reader");
     } catch (e) {
       throw Error(
         "教材在本批第 " +
           (i + 1) +
-          " 节停止，之前已保存，重新生成会跳过已完成节。" +
+          " 次请求停止，之前已保存，重新生成会跳过已完成节。" +
           e.message,
       );
     }

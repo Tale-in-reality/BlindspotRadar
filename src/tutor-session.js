@@ -4,7 +4,7 @@ import { inferMethod, traceMethod } from "./induction.js";
 import { verifiedTask, evaluate } from "./verify-task.js";
 import { revision } from "./topics.js";
 import { isolation } from "./papers.js";
-import { matches } from "./questions.js";
+import { hash, matches } from "./questions.js";
 import {
   anchorText,
   compareMethods,
@@ -85,7 +85,7 @@ export async function teach(c, b) {
     c.groups.length &&
     c.lessons[c.active]?.stage !== "practice"
   )
-    return writeSection(c, b.key, blocked);
+    return writeSection(c, b.key, blocked, b.deep === true);
   const text = source(c, p, blocked);
   if (
     !Number.isInteger(b.id) ||
@@ -122,9 +122,37 @@ export async function teach(c, b) {
   } else if (b.action === "followTask") {
     if (!last?.submission || unit.exercises.length >= 10)
       throw Error("请先提交当前题或切换学习段落");
-    const tasks = last.submission.match
-      ? [compound, extractTask]
-      : [extractTask, compound];
+    const wrong = last.submission.parts?.findIndex((x) => !x.match) ?? -1;
+    const target =
+      wrong >= 0 && !last.numeric
+        ? (last.targets || last.answers)?.[wrong]
+        : null;
+    const focus = () => {
+      if (!target) return;
+      const line = text
+        .split(/[。！？；\n]/u)
+        .find(
+          (x) =>
+            x.includes(target) &&
+            x.length >= target.length + 6 &&
+            x.length <= 280,
+        );
+      if (!line) return;
+      const question =
+        "错项复测 · 按原文补全同一词：" + line.replaceAll(target, "【空缺】");
+      return {
+        kind: "gap",
+        key: hash(question),
+        question,
+        answer: target,
+        evidence: line,
+        explanation: "对照上次出错的原句复述，再尝试独立新题。",
+      };
+    };
+    const tasks =
+      last.submission.match || last.numeric
+        ? [compound, extractTask]
+        : [focus, extractTask, compound];
     for (const make of tasks) {
       const candidate = make(text, unit.exercises);
       if (candidate && !unit.exercises.some((x) => x.key === candidate.key)) {

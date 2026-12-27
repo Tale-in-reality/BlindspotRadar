@@ -2,6 +2,7 @@ import { pathway, reviseDiagnosis } from "./pathway.js";
 import {runLab,labView,mockPapers} from "./lab.js";
 import { concepts } from "./focus.js";
 import { transfer } from "./transfer.js";
+import {webStudy} from "./web-study.js";
 import { syllabus } from "./reader.js";
 import { teach,tutorView,comparisonView } from "./tutor-session.js";
 import { pageLinks } from "./word-links.js";
@@ -17,7 +18,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import {initProvider,providerStatus,configure,searchWeb} from "./provider.js";
+import {initProvider,providerStatus,configure} from "./provider.js";
 import {searchCourse} from "./retrieval.js";
 import { ask,aiLesson, aiOverview } from "./model.js";
 import { coaching } from "./coaching.js";
@@ -214,6 +215,7 @@ function view(c, library = false, calculated, browse = false) {
       }),
     files: c.files.map(({ results, originalResults, ...f }) => ({
       ...f,
+      pendingOCR:library?results.flatMap((r,i)=>r.ocr&&!r.checked?[{i,loc:r.loc,uncertain:r.uncertain}]:[]):undefined,
       report: importReport({ ...f, results }),
       packet:
         hidden.has(f.id) || f.duplicate || !f.packet
@@ -921,8 +923,9 @@ createServer(async (r, s) => {
         }
         if (!b || b.epoch !== providerStatus().epoch)
           throw Error("模型配置已变更，请刷新");
+        if(b.op==="meter")return json(providerStatus());
         if (b.op === "save") return json(configure(b));
-        if (b.op === "web") return json(await searchWeb(b.query));
+        if (b.op === "web") return json(await webStudy(b.query,b.recent===true,b.teach===true));
         if (b.op === "test") {
           const probe = await ask(
             "连通性测试，只返回 JSON 对象，字段 ok 值为 true。",

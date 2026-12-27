@@ -1,3 +1,4 @@
+import { reserve } from "./meter.js";
 import { connection } from "./provider.js";
 import { local } from "./learn.js";
 const string = { type: "string" };
@@ -24,8 +25,16 @@ const overview = object({
   chapter: string,
   essentials: array(string, 2, 5),
 });
-export async function ask(system, content, schema, limit = 1800) {
-  const { url, model, key, cloud } = connection();
+export async function ask(
+  system,
+  content,
+  schema,
+  limit = 1800,
+  complex = false,
+) {
+  const { url, model: chosen, key, cloud, auto, cap } = connection();
+  const model =
+    cloud && auto ? (complex ? "deepseek-v4-pro" : "deepseek-flash") : chosen;
   if (!url || !model || (cloud && !key)) throw Error("模型未配置");
   const native = url.endsWith("/api/chat");
   const body = {
@@ -56,6 +65,7 @@ export async function ask(system, content, schema, limit = 1800) {
       response_format: { type: "json_object" },
     });
   else body.temperature = 0.15;
+  const settle = cloud ? reserve(model, body, cap) : null;
   const response = await fetch(url, {
     method: "POST",
     redirect: "error",
@@ -66,13 +76,21 @@ export async function ask(system, content, schema, limit = 1800) {
     },
     body: JSON.stringify(body),
   });
-  if (!response.ok) throw Error("AI 服务返回 " + response.status);
+  if (!response.ok) {
+    settle?.(null, true);
+    throw Error(
+      response.status === 429
+        ? "模型限流，进度已保留，请稍后重试"
+        : "AI 服务返回 " + response.status,
+    );
+  }
   let data;
   try {
     data = await response.json();
   } catch {
     throw Error("模型服务响应无效");
   }
+  settle?.(data?.usage);
   if (data.choices?.[0]?.finish_reason === "length")
     throw Error("模型输出超过上限，请缩短材料再试");
   const raw = native ? data.message.content : data.choices[0].message.content;

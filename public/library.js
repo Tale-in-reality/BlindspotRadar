@@ -345,7 +345,8 @@ function report() {
 }
 $("filter").oninput = catalog;
 function catalog() {
-  $("catalog").innerHTML = c.files
+  const queue=c.files.filter(x=>!x.duplicate&&!x.hold&&!x.overlap&&!x.failed).flatMap(x=>(x.pendingOCR||[]).map(r=>({x,r,i:r.i}))).sort((a,b)=>(a.r.uncertain||0)-(b.r.uncertain||0));
+  $("catalog").innerHTML = (queue.length?`<details><summary>待校对 OCR · ${queue.length} 页</summary><small>按低置信行从少到多，逐页对照原图保存</small>${queue.slice(0,80).map(({x,r,i})=>`<button data-file="${h(x.id)}" data-part="${i}">${h(x.name)} · ${h(r.loc)} · ${r.uncertain||0} 行待查</button>`).join("")}</details>`:"")+c.files
     .filter(
       (x) =>
         !x.duplicate &&

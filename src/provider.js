@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { startMeter, reserve, usage } from "./meter.js";
 const base = "https://api.deepseek.com";
 let choice = { provider: "environment" },
   location,
@@ -8,6 +9,7 @@ let choice = { provider: "environment" },
   fileKey = "",
   epoch = randomUUID();
 export function initProvider(dir, keyFile = "deepseekapi.txt") {
+  startMeter(dir);
   location = join(dir, "provider.local");
   fileKey = existsSync(keyFile) ? readFileSync(keyFile, "utf8").trim() : "";
   session = "";
@@ -16,13 +18,16 @@ export function initProvider(dir, keyFile = "deepseekapi.txt") {
     ? validate(JSON.parse(readFileSync(location, "utf8")))
     : { provider: "environment" };
 }
-function validate({ provider, model, port }) {
+function validate({ provider, model, port, cap = 3, auto = false }) {
   if (provider === "environment" || provider === "off") return { provider };
   if (
     provider === "deepseek" &&
     ["deepseek-flash", "deepseek-v4-pro"].includes(model)
-  )
-    return { provider, model };
+  ) {
+    if (!Number.isFinite(cap) || cap < 0 || cap > 1000)
+      throw Error("每日预算范围 0–1000 元");
+    return { provider, model, cap, auto: auto === true };
+  }
   if (
     provider === "ollama" &&
     [11434, 11485].includes(port) &&
@@ -41,6 +46,8 @@ export function connection() {
       model,
       key: token(),
       cloud: true,
+      cap: choice.cap,
+      auto: choice.auto,
     };
   if (provider === "ollama")
     return { url: "http://127.0.0.1:" + port + "/api/chat", model };
@@ -57,6 +64,7 @@ export function providerStatus() {
     ...choice,
     model: choice.model || model,
     epoch,
+    usage: usage(),
     hasKey: !!token(),
     ready: !!(url && model && (!cloud || key)),
     native:
@@ -88,11 +96,12 @@ export function configure(body) {
   epoch = randomUUID();
   return providerStatus();
 }
-export async function searchWeb(query) {
+export async function searchWeb(query, detailed = false) {
   if (choice.provider !== "deepseek" || !token())
     throw Error("请先配置并选择 DeepSeek");
   if (typeof query !== "string" || !query.trim() || query.length > 160)
     throw Error("请输入 1–160 字的公开知识点");
+  const settle = reserve("search", {}, choice.cap);
   const r = await fetch(base + "/v1/tools/search", {
     method: "POST",
     redirect: "error",
@@ -101,8 +110,13 @@ export async function searchWeb(query) {
       Authorization: "Bearer " + token(),
     },
     signal: AbortSignal.timeout(30000),
-    body: JSON.stringify({ type: "text", query: query.trim() }),
+    body: JSON.stringify({
+      type: "text",
+      query: query.trim(),
+      ...(detailed ? { need_content: true } : {}),
+    }),
   });
+  settle(null, !r.ok);
   if (!r.ok) throw Error("联网搜索失败：" + r.status);
   let data;
   try {
@@ -122,8 +136,16 @@ export async function searchWeb(query) {
         !new URL(x.url).username &&
         !new URL(x.url).password,
     )
-    .slice(0, 5)
+    .slice(0, detailed ? 10 : 5)
     .map((x) => ({
+      ...(detailed
+        ? {
+            date: x.date,
+            authority: x.authority,
+            score: x.rerank_score,
+            content: String(x.content || "").slice(0, 20000),
+          }
+        : {}),
       title: x.title.slice(0, 150),
       url: x.url,
       summary: String(x.summary || x.snippet || "").slice(0, 250),

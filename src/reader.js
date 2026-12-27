@@ -184,7 +184,7 @@ function groundedLesson(c, rows, lesson, blocked) {
   }
   if (
     !blocked(JSON.stringify(out)) &&
-    !Object.values(out).some((x) => matches(x).length)
+    !Object.values(out).some((x) => typeof x === "string" && matches(x).length)
   )
     return out;
 }
@@ -317,8 +317,17 @@ export function syllabus(c, blocked) {
         }
       }
       const lesson = c.reader?.[key];
+      const chars = rows.reduce(
+        (n, r) => n + c.pages[r.id].text.length,
+        rows.length - 1,
+      );
+      const chunks = chars <= 2200 ? 0 : Math.ceil(chars / 2200);
+      const notes = c.readNotes?.[key] || [];
       sections.push({
         key,
+        chars,
+        chunks,
+        done: notes.length,
         rows,
         bridge: prev?.title || earlier?.rows.at(-1)?.title,
         recap: recap.map((r) => ({
@@ -386,11 +395,50 @@ export function syllabus(c, blocked) {
   };
 }
 
-export async function writeSection(c, key, blocked) {
+export async function writeSection(c, key, blocked, deep = false) {
   const sections = syllabus(c, blocked).chapters.flatMap((x) => x.sections);
   const section = sections.find((s) => s.key === key);
   if (!section) throw Error("章节已变化，请刷新");
-  if (section.lesson) return;
+  if (section.lesson && (!deep || section.lesson.deep)) return;
+  const notes = ((c.readNotes ??= {})[key] ??= []);
+  if (deep && section.chunks) {
+    if (section.chunks > 24)
+      throw Error("本节过长，请先拆分资料（每节最多 52800 字符）");
+    const raw = section.rows.map((r) => c.pages[r.id].text).join("\n");
+    if (notes.length < section.chunks) {
+      const fragment = raw.slice(
+        Math.max(0, notes.length * 2200 - 60),
+        (notes.length + 1) * 2200,
+      );
+      const note = await ask(
+        "按顺序概括这一块教材，保留公式、条件、术语别名和操作，开头或结尾残缺不要补写。summary 限120字；quote 逐字摘录一处连续原文（6到50字，短片段可整体引用）。",
+        fragment,
+        {
+          type: "object",
+          properties: {
+            summary: { type: "string" },
+            quote: { type: "string" },
+          },
+          required: ["summary", "quote"],
+        },
+        480,
+      );
+      if (
+        typeof note?.summary !== "string" ||
+        !note.summary.trim() ||
+        note.summary.length > 240 ||
+        typeof note.quote !== "string" ||
+        note.quote.trim().length < Math.min(6, fragment.trim().length) ||
+        !fragment.includes(note.quote) ||
+        blocked(JSON.stringify(note)) ||
+        matches(note.summary).length
+      )
+        throw Error("分块摘要或引文无法核实，请重试");
+      notes.push({ summary: note.summary, quote: note.quote });
+      return;
+    }
+    if (blocked(JSON.stringify(notes))) throw Error("资料隔离范围已变化");
+  }
   const fields = ["goal", "basics", "steps", "example", "pitfall", "recall"];
   const schema = {
     type: "object",
@@ -402,10 +450,13 @@ export async function writeSection(c, key, blocked) {
     上节末主题: section.bridge,
     上节原文: section.recap.map((r) => r.excerpt),
     已出现的术语: section.background.map((d) => d.quote),
-    本节: section.rows.map((r) => ({
-      主题: r.title,
-      正文: c.pages[r.id].text.slice(0, 350),
-    })),
+    本节:
+      deep && section.chunks
+        ? notes
+        : section.rows.map((r) => ({
+            主题: r.title,
+            正文: deep ? c.pages[r.id].text : c.pages[r.id].text.slice(0, 350),
+          })),
   };
   const result = await ask(
     "把本节全部材料串成连贯速成教材，面向没听过课的人，不按页罗列。goal写要解决的实际问题，basics先用一句话衔接上节与本节，若无依赖就说明新起点，不得编造关系。再从零解释首次出现的术语、符号，保留老师记号，未提供上节时不得假设学过任何内容，steps从原因到操作逐步讲解，example用简单新例演示，不解作业原题，pitfall给反例与适用边界，recall给一道闭卷复述问题。若只有题干，明确缺少依据，不能编造老师答案。每项最多150字。",
@@ -434,5 +485,7 @@ export async function writeSection(c, key, blocked) {
   );
   const safe = groundedLesson(c, section.rows, lesson, blocked);
   if (!safe) throw Error("结果与保留题重叠");
+  if (deep) safe.deep = true;
   c.reader[key] = safe;
+  delete c.readNotes[key];
 }

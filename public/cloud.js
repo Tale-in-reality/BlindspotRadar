@@ -22,6 +22,12 @@ function providerCall(op, params = {}) {
     return data;
   });
 }
+function usageText(p) {
+  const u = p.usage;
+  return u
+    ? `今日 ${u.calls} 次模型 · 输入 ${u.input} / 输出 ${u.output} token · ${u.searches} 次搜索 · 估算 ¥${u.cost.toFixed(4)} · 预留 ¥${u.reserved.toFixed(4)}`
+    : "";
+}
 function settings() {
   const p = list.provider;
   const d = document.createElement("dialog");
@@ -30,11 +36,12 @@ function settings() {
   d.innerHTML = `<h2>教学模型</h2>
  <p>当前：${h(p.model || "未配置")} · ${p.hasKey ? "DeepSeek 密钥已就绪" : "未配置 DeepSeek 密钥"}</p>
  <label>服务<select id="provider"><option value="deepseek">DeepSeek 云端</option><option value="ollama">本机 Ollama</option><option value="environment">启动配置（.env）</option><option value="off">关闭教学模型</option></select></label>
- <div id="cloudOpts"><label>模型<select id="cloudModel"><option>deepseek-flash</option><option>deepseek-v4-pro</option></select></label>
+ <div id="cloudOpts"><label>每日云端估算上限（元，北京时间）<input id="dailyCap" type="number" min="0" max="1000" step="0.01" value="${p.cap ?? 3}"></label><label><input type="checkbox" id="autoRoute" ${p.auto ? "checked" : ""}>自动分配：解法归纳用 Pro，其他用 Flash（覆盖下方选择）</label><label>模型<select id="cloudModel"><option>deepseek-flash</option><option>deepseek-v4-pro</option></select></label>
  <label>API Key<input type="password" autocomplete="off" maxlength="210" id="secret" placeholder="${p.hasKey ? "留空沿用当前密钥" : "sk-…"}"></label>
  <small>输入的密钥仅保留在本机服务内存，重启失效。云端生成会发送所选正文，搜索只发送确认的查询词，可能产生费用。</small></div>
  <div id="localOpts"><label>本机端口<select id="localPort"><option>11485</option><option>11434</option></select></label>
  <label>已安装模型<input id="localName" value="${h(p.native ? p.model : "qwen2.5:7b-instruct")}"></label><small>需先启动对应端口的 Ollama 服务。</small></div>
+ <p>${usageText(p)}</p><small>按峰时未命中价估算，非账单。含搜索，超预算会停止；仅统计内置 DeepSeek。</small>
  <p id="providerFeedback" role="status"></p>
  <div class="row"><button data-act="saveProvider">应用</button><button data-act="probeProvider" class="ghost">测试已应用模型</button><button id="dismissProvider" class="ghost">关闭</button></div>
  <button class="link" data-act="forgetProvider">清除会话密钥并关闭教学模型</button>`;
@@ -54,7 +61,7 @@ function settings() {
 }
 function knowledgePanel() {
   return `<section class="box"><h3>课程知识库</h3><label>知识点或疑问<input maxlength="160" id="knowledgeQuery" placeholder="输入术语，例如：左递归"></label>
- ${btn("查本课资料", "findKnowledge")}${list.ai ? btn("按本课资料讲解", "courseExplain", "", "ghost") : ""}${list.provider?.provider === "deepseek" ? btn("联网找教学资料", "findWeb", "", "ghost") : "<small>选择 DeepSeek 后可单独联网检索。</small>"}<div id="knowledgeHits" aria-live="polite"></div></section>`;
+ ${btn("查本课资料", "findKnowledge")}${list.ai ? btn("按本课资料讲解", "courseExplain", "", "ghost") : ""}${list.provider?.provider === "deepseek" ? btn("联网找教学资料", "findWeb", "", "ghost") : "<small>选择 DeepSeek 后可单独联网检索。</small>"}${list.provider?.provider === "deepseek" ? `<label><input type="checkbox" id="recentOnly">仅近 90 天（版本、政策、最新类问题自动启用）</label>${btn("按需联网补课", "webTutor", "", "ghost")}<small>优先查本课。证据不足时先确认关键词，再联网检查不同站点正文。</small>` : ""}<div id="knowledgeHits" aria-live="polite"></div></section>`;
 }
 function downloadBook() {
   const rows = [
@@ -112,7 +119,43 @@ function downloadBook() {
   setTimeout(() => URL.revokeObjectURL(link.href), 1500);
 }
 async function cloudAction(a) {
+  if (a === "todayTeacher") {
+    const item = todayItem(c.syllabus.chapters.flatMap((x) => x.sections));
+    if (!item) return true;
+    sectionId = item.id;
+    tutorCourse = c.id;
+    show("tutor");
+    if (item.pending) return true;
+    if (
+      list.ai &&
+      confirm(
+        "向当前模型发送本段前1600字、上次追问、反馈和已核实原理，生成讲解后出本地练习？取消则只做本地练习。",
+      )
+    ) {
+      await action(
+        "explain",
+        {
+          id: item.id,
+          mode: "adaptive",
+          doubt: "从零讲到能独立做题，列出步骤并演示一个不同的例子。",
+        },
+        "tutor",
+      );
+    }
+    await action(
+      item.started
+        ? "followTask"
+        : item.row.canVerify
+          ? "verifiedTask"
+          : "compound",
+      { id: item.id },
+      "tutor",
+    );
+    document.querySelector("#dialogue, #variants")?.scrollIntoView();
+    return true;
+  }
   if (a === "settings") {
+    list.provider = await providerCall("meter");
     settings();
     return true;
   }
@@ -135,6 +178,8 @@ async function cloudAction(a) {
             provider === "deepseek"
               ? $("#cloudModel").value
               : $("#localName").value,
+          cap: Number($("#dailyCap").value),
+          auto: $("#autoRoute").checked,
           port: Number($("#localPort").value),
           key: provider === "deepseek" ? $("#secret").value.trim() : "",
           forget: a === "forgetProvider",
@@ -156,28 +201,54 @@ async function cloudAction(a) {
     }
     return true;
   }
-  if (a !== "findKnowledge" && a !== "findWeb" && a !== "courseExplain")
+  if (
+    a !== "findKnowledge" &&
+    a !== "findWeb" &&
+    a !== "courseExplain" &&
+    a !== "webTutor"
+  )
     return false;
   const query = $("#knowledgeQuery").value.trim(),
     out = $("#knowledgeHits");
   if (!query) throw Error("请输入知识点");
   out.textContent = "";
-  if (a === "findWeb") {
+  let local;
+  const recent = $("#recentOnly")?.checked;
+  if (a === "webTutor")
+    local = await api("action", {
+      course: c.id,
+      version: c.version,
+      action: "knowledge",
+      query,
+    });
+  if (
+    a === "findWeb" ||
+    (a === "webTutor" &&
+      (recent ||
+        /最新|当前|今年|现行|政策|版本|价格|截至|更新|报名|截止|新规|today|latest/i.test(query) ||
+        local.hits.filter((x) => x.exact).length < 2))
+  ) {
     if (
-      !confirm("只将以下查询词发给 DeepSeek 联网检索，可能产生费用：\n" + query)
+      !confirm(
+        "仅将下列公开查询词发往 DeepSeek；联网上的摘要和页面日期可能有误。" +
+          (a === "webTutor"
+            ? "读取候选网页片段后可额外调用一次模型对照两个来源。"
+            : "") +
+          "可能产生费用。\n" +
+          query,
+      )
     )
       return true;
-    const hits = await providerCall("web", { query });
-    out.innerHTML =
-      "<p>外部检索 · 仅供补充，以老师资料为准。</p>" +
-      (hits
-        .map(
-          (r) =>
-            `<article><a target="_blank" rel="noreferrer noopener" href="${h(r.url)}">${h(r.title)}</a><p>${h(r.summary)}</p></article>`,
-        )
-        .join("") || "没有找到资源");
+    const r = await providerCall("web", {
+      query,
+      recent,
+      teach: a === "webTutor",
+    });
+    out.innerHTML = `<p>检索日 ${h(r.checked)} · ${r.strict ? "近90天，排除无日期结果" : "基础知识允许旧资料，未知日期需核实"} · 日期由搜索服务提供，非真实性认证。</p>
+    ${r.lesson ? `<article><h3>外部补讲 · 双站引文已定位，结论仍需核对</h3><p>${h(r.lesson.text)}</p><p>${h(r.lesson.boundary)}</p>${r.lesson.quotes.map((x) => `<blockquote>${h(x.site)} · ${h(x.text)}</blockquote>`).join("")}</article>` : h(r.note)}
+    ${r.hits.map((x) => `<article><a href="${h(x.url)}" target="_blank" rel="noopener noreferrer">${h(x.title)}</a><small>${h(x.site)} · ${h(x.date || "日期未知")} · ${x.hasText ? "有网页片段" : "仅摘要"}</small><p>${h(x.summary)}</p></article>`).join("") || "无符合日期和来源条件的结果，不使用过期内容替代。"}`;
   } else {
-    const explain = a === "courseExplain";
+    const explain = a === "courseExplain" || a === "webTutor";
     if (
       explain &&
       !confirm(
@@ -202,9 +273,60 @@ async function cloudAction(a) {
       (data.hits
         .map(
           (r) =>
-            `<article><b>${r.exact ? "原词命中" : "相关线索"} · ${src(c.pages[r.id])}</b><p>${h(r.quote)}</p>${ref(c.pages[r.id])}${btn("进入学习", "tutor", r.id, "link")}</article>`,
+            `<article><b>${r.exact ? "原词命中" : r.alias ? "别名：" + h(r.alias) : "相关线索"} · ${src(c.pages[r.id])}</b><p>${h(r.quote)}</p>${ref(c.pages[r.id])}${btn("进入学习", "tutor", r.id, "link")}</article>`,
         )
         .join("") || "未找到可用资料");
   }
   return true;
+}
+function todayItem(sections) {
+  const planned = c.plan?.tasks?.find(
+    (x) => !x.rest && x.ready <= Date.now(),
+  )?.page;
+  const units = new Map((c.tutorials || []).map((x) => [x.id, x]));
+  const candidates = sections
+    .flatMap((s) => s.rows)
+    .map((row) => {
+      const id = row.id,
+        u = units.get(id),
+        last = u?.exercises.at(-1);
+      const pending = last && !last.submission;
+      const reason = pending
+        ? "继续未交练习"
+        : last && !last.submission.match
+          ? "优先修复上次错项"
+          : id === planned
+            ? "当前计划任务"
+            : !last
+              ? "学习新内容"
+              : "换题复测";
+      return {
+        id,
+        row,
+        reason,
+        pending,
+        started: !!last,
+        score:
+          u?.exercises.length >= 10 && !pending
+            ? -1
+            : pending
+              ? 5
+              : last && !last.submission.match
+                ? 4
+                : id === planned
+                  ? 3
+                  : !last
+                    ? 2
+                    : 1,
+      };
+    });
+  return candidates
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)[0];
+}
+function todayPanel(sections) {
+  const item = todayItem(sections);
+  return item
+    ? `<section class="box"><h3>今日私人课堂 · ${h(item.reason)}</h3><p>${h(item.row.title)}</p>${btn("开始今天的复习", "todayTeacher", item.id)}<small>优先续答与补错，再看计划。自测不计入独立掌握。</small></section>`
+    : "";
 }

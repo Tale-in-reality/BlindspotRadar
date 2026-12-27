@@ -393,7 +393,7 @@ document.onclick = (e) => {
       if(a==="lab")return show("lab");
       if(a.startsWith("lab:"))return labAction(a.slice(4),id);
       if(a==="transfer")return compareCourses();
-      if(["readPart","writeOne","writeChapter","writeCourse","groupMethods"].includes(a))return readerAction(a,id);
+      if(["readPart","writeOne","writeChapter","writeCourse","deepBook","groupMethods"].includes(a))return readerAction(a,id);
       if(a==="reader")return show("reader");
       if (a==="tutor"){
         if(c.practicing || c.lesson?.stage==="paused")throw Error("请先完成进行中的练习");

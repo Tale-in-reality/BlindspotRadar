@@ -47,6 +47,7 @@ export async function inferMethod(text, blocked) {
     JSON.stringify(lines.map((原文, 编号) => ({ 编号, 原文 }))),
     schema,
     900,
+    true,
   );
   if (result?.verify === "")
     result.verify = "材料未提供可复核的验算方法，请先取得解析。";
