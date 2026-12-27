@@ -72,6 +72,11 @@ export const methods = {
     25,
     "把一组当前可能状态当成 DFA 的一个状态。每读一个字符，先求所有可达状态的并集，再补 ε 闭包。",
   ],
+  spool: [
+    "SPOOLing 共享打印机排队",
+    "应用", 12,
+    "打印请求先进入队列。只有单台打印机按先来先服务、没有插队或额外开销时，等待时间才等于前方剩余工作的总时间。",
+  ],
   elasticity: [
     "需求价格弹性",
     "计算",
@@ -82,6 +87,8 @@ export const methods = {
 export function detect(text) {
   const t = text.normalize("NFKC");
   if (unsupported(t)) return null;
+  if (/(?:spooling|假脱机)/i.test(t) && /打印/.test(t) &&
+      !/抢占|优先级|多台|不考|不涉及|除外/.test(t)) return "spool";
   if (/cache|高速缓[冲存]/i.test(t)) {
     if (/平均(?:访存|访问|存取)时间|\bAMAT\b/i.test(t)) return "cacheTime";
     if (/命中率|缺失率|失效率/.test(t)) return "cacheHit";
@@ -172,6 +179,19 @@ function grammar(i, table) {
   };
 }
 function problem(key, i) {
+  if (key === "spool") {
+    const a = i + 2, b = 2 + (i*3)%7, own = 2 + (i*5)%9;
+    const ahead = i % 3 === 2 ? 0 : b;
+    return {
+      prompt: "SPOOLing 系统中单台打印机先来先服务，每页 1 秒，忽略切换时间。正在打印的作业还剩 " + a + " 页。" +
+        (ahead ? "队列中已有一个 " + ahead + " 页的作业。" : "等待队列为空。") +
+        "此刻提交 " + own + " 页的新作业，随后又有人提交 8 页。均从此刻计时。",
+      fields: ["新作业等待秒数","新作业完成时刻（秒）"],
+      answers: [String(a+ahead),String(a+ahead+own)],
+      kind: "number",
+      steps: ["先印完当前剩余和排在前面的页数：" + a + " + " + ahead + " 秒。后来的作业不插队。","在等待时间上再加自己的 " + own + " 秒。"]
+    };
+  }
   if (key === "firstDefinition") {
     const [prompt, answer, reason] = [
       [
@@ -400,6 +420,10 @@ export function lessonFor(key) {
     nfa: [
       "NFA 可以同时沿多条路走。DFA 用一个集合记下所有仍有可能的位置。",
       "闭包包含状态自己。每个不同集合只建一个状态，含原接受态的集合就是接受态。",
+    ],
+    spool: [
+      "把打印请求想成取号。交给系统不等于马上开始打印。",
+      "输出井保存待印数据，队列记录请求。打印机空闲后才执行下一个请求。排队计算是补充练习，不是对原课件题目的判分。",
     ],
     elasticity: [
       "需求价格弹性比较需求量变化的相对幅度和价格变化的相对幅度。",

@@ -1,3 +1,4 @@
+import { diagnose, pathway } from "./pathway.js";
 import { grade } from "./learn.js";
 import { availableLesson, hash, matches } from "./questions.js";
 import { coaching, guidance } from "./coaching.js";
@@ -69,11 +70,16 @@ export function revisitError(l) {
   const mistake = l.result.errors[0];
   const card = coaching[l.method];
   const focus = {
+    spool: mistake.name.includes("等待") ? 1 : 2,
     first: mistake.name.startsWith("FOLLOW") ? 2 : 1,
     ll: mistake.answer === "ε" ? 2 : mistake.answer === "×" ? 0 : 1,
     nfa: mistake.name.includes("初始 ε") ? 0 : 1,
   }[l.method];
+  const d = l.result.diagnosis;
   l.remedy = {
+    focus: d?.focus,
+    advice: d?.advice,
+    alternate: d?.repeated ? pathway(l,{text:""})?.contrast || "把每一步的输入和输出分两列，找出第一次偏离参考值的位置。" : undefined,
     field: mistake.name,
     rule: card?.steps[focus] || l.points[0] || l.intro,
     check: [mistake.help,card?.check].filter(Boolean).join(" "),
@@ -238,7 +244,7 @@ export function submit(c, l, b, now = Date.now()) {
     prev &&
     prev.independent &&
     !prev.errors.length &&
-    prev.confidence !== 1 &&
+    prev.confidence !== 1 && prev.confidence !== 2 && confidence !== 2 &&
     now - prev.at >= 86400000 &&
     independent
   );
@@ -261,6 +267,13 @@ export function submit(c, l, b, now = Date.now()) {
     delayed,
     verified,
   };
+  if (l.result.hintStep) {
+    // Don't copy example answers into history; that source may later be reserved.
+    l.result.hintsUsed = guidance(c,l,q).slice(0,l.result.hintStep)
+      .map(({title,text})=>title==="同类例题" ? {title} : {title,text});
+  }
+  l.result.attemptId = hash(source.revision, key, now, c.history.length);
+  l.result.diagnosis = diagnose(l,prev);
   c.history.push({
     ...l.result,
     id: c.active,

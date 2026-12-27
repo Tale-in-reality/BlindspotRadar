@@ -483,6 +483,10 @@ try {
   await p.reload();
   await p.getByText("作业与思考题 · 2 题").click();
   await see("第 1 题 · 已确认");
+  await p.check("#reviewQueue");
+  assert.equal(await p.locator('[data-review="done"]:visible').count(),0);
+  assert.equal(await p.locator('[data-review="pending"]:visible').count(),1);
+  await p.uncheck("#reviewQueue");
   await p.click("#home");
   await click("确认范围，生成导读 →");
   await click("考点地图");

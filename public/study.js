@@ -38,6 +38,11 @@ function nextTask() {
 function bridgeNote(t) {
   return t.bridge ? `<p>补课 ${t.bridge.minutes} 分钟 · ${h(t.bridge.text)}</p>${ref(c.pages[t.bridge.page])}` : "";
 }
+function scheduledReview(task) {
+  if (task.ready>Date.now()) return "<em>"+when(task.ready)+" 后复测</em>";
+  const t=c.topics.find(item=>item.id===task.topic);
+  return Number.isInteger(t?.repairPage) ? btn("按错步补习","repairTopic",t.repairPage) : btn("换题复测","train",task.page);
+}
 function starter(t, name = "开始学习") {
   if (t.missing) return "<em>请先补齐必要前置</em>";
   return btn(name, "startTask", t.page);
@@ -174,7 +179,7 @@ function taskRow(t) {
   return `<li class="task"><time>${fmtTime(t.start)}<br><em>${fmtTime(t.end)}</em></time>
     <div><h3>${rankBadge(t)}${h(t.title)}</h3>
     <p>${h(t.reason)}</p>${bridgeNote(t)}<em>${t.minutes} 分钟 · ${t.finish}</em></div>
-    <div>${t.review ? (t.ready > Date.now() ? "<em>" + when(t.ready) + " 后复测</em>" : btn("换题复测", "train", t.page)) : starter(t)}
+    <div>${t.review ? scheduledReview(t) : starter(t)}
     ${t.canPractice ? "" : btn("已复述", "finish", t.topic, "link")}</div></li>`;
 }
 function planView() {
@@ -217,6 +222,29 @@ function planView() {
     ${c.completed.length ? `<section class="box study"><h3>已完成 · ${c.completed.length} 项</h3>${c.completed.map((d) => `<p>${h(d.title)} · ${d.minutes} 分钟 · ${when(d.at)}</p>`).join("")}</section>` : ""}`
   }`;
 }
+function repairRecord(t) {
+  const a = t.attemptId && c.history.find(x=>x.valid && x.attemptId===t.attemptId);
+  if(!a) return "";
+  const d=a.diagnosis;
+  return `<details><summary>查看诊断依据与作答</summary><p>${h(a.prompt)}</p>
+    <p>提交：${h(a.answers.join(" / "))} · 参考：${h(a.correct.join(" / "))}</p>
+    <p>${h(attemptLabel(a))} · 提示 ${a.hintStep||0} 步${a.hintsUsed?.length?"（"+h(a.hintsUsed.map(x=>x.title).join("、"))+"）":""} · 把握：${["未记录","猜测","不确定","比较确定","非常确定"][a.confidence||0]}</p>
+    ${d?`<p>${h(d.field)} · ${d.corrected?"自评":"推测"}：${h(d.corrected||d.cause)}。下一步：${h(d.advice)}</p>`:""}
+    ${d?.proof?`<p>错因小测：${h(d.probe.question)} · 你的选择：${h(d.probe.choices[d.proof.choice])}。 ${h(d.proof.why)}</p>`:""}
+    <em>${h(a.source.name)} · ${h(a.source.loc)}</em></details>`;
+}
+function confidenceMatrix() {
+  const attempts=c.history.filter(x=>x.verified && x.valid && x.confidence &&
+    !x.repeat && !x.promptSeen && !x.answerSeen && !x.helpLevel);
+  const items=[
+    ["有把握却答错","先排查理解偏差"],["没把握且答错","先补基础"],
+    ["没把握但答对","换题排除猜对"],["有把握且答对","等待间隔验证"]
+  ];
+  const counts=[0,0,0,0];
+  for (const a of attempts) counts[a.errors.length?(a.confidence>=3?0:1):(a.confidence>=3?3:2)]++;
+  return `<section class="box"><h3>认知四象限 · ${attempts.length} 次</h3><p>仅统计范围内有把握记录的首次无帮助作答，包含猜测；不含重练及已见题。</p>
+    <div class="cols">${items.map(([title,action],i)=>`<div class="part"><b>${title} · ${counts[i]}</b><p>${action}</p></div>`).join("")}</div></section>`;
+}
 function radarView() {
   const ts = c.topics,
     all = ts.reduce((n, t) => n + t.independent, 0),
@@ -232,6 +260,8 @@ function radarView() {
               t,
             ) => `<div class="part"><div class="row"><b>${h(t.name)} · ${t.state}</b>
       ${t.due > Date.now() ? "" : t.canPractice ? btn("换题练习", "train", t.page) : starter(t)}</div>
+      ${Number.isInteger(t.repairPage)?btn("按错步补习","repairTopic",t.repairPage,"ghost"):""}
+      ${repairRecord(t)}
       <p>${h(t.reminder || "间隔复测已通过，后续可继续抽查。")}</p>
       <em>${t.independent ? "独立答对 " + t.passed + " / " + t.independent : "尚无独立作答"} · 总作答 ${t.attempts} · 高自信答错 ${t.highErrors} 次${t.due && t.due > Date.now() ? " · " + when(t.due) + " 到期" : ""}</em>
       ${t.hint ? `<details><summary data-hint="${t.page}">补一下基础</summary><p>${h(t.hint)}</p>${starter(t, "回到讲义")}</details>` : ""}</div>`,
@@ -244,6 +274,7 @@ function radarView() {
     <p>提示后答对 ${ts.reduce((n, t) => n + t.hinted, 0)} 次 · 看答案或解析后答对 ${ts.reduce((n, t) => n + t.explained, 0)} 次</p>
     ${due.length ? btn("开始复习 →", "train", due[0].page) : btn("去考点地图", "map")}</div></section>
     <p>答错、猜对或借助提示后答对，先用另一题核对。独立答对后间隔 24 小时再测。题库轮完的重练不计为首次通过。</p>
+    ${confidenceMatrix()}
     ${group("优先复习", due)}${group("等待复测", waiting)}${group(
       "已通过间隔复测",
       ts.filter((t) => t.state === "已复测"),

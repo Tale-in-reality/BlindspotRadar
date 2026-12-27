@@ -61,6 +61,10 @@ try {
   await see("零基础起步");
   console.log("导入至首课(ms)", Date.now() - startAt);
   await p.getByText("读懂符号和术语").click();
+  await click("不算，必须走过边");
+  await see("再试一次。");
+  await click("算，允许走零条边");
+  await see("这一步对了。");
   await click("独立做一道新题");
   await see("初态为 3。");
   async function submit(values) {
@@ -72,7 +76,17 @@ try {
   await submit(["4", "5"]);
   await see("初始 ε 闭包：4 → 3,4");
   await see("漏写初态 3");
-  await click("补习错步并重做原题");
+  await click("仅 Q");
+  await see("这条规则还需补习");
+  await p.selectOption("#cause", "漏看条件");
+  await click("更新错因");
+  await see("已更正为 漏看条件");
+  await p.reload();
+  await click("查看待办");
+  await see("有把握却答错 · 1");
+  await p.getByText("查看诊断依据与作答").first().click();
+  await see("自评：漏看条件");
+  await click("按错步补习");
   await see("补习错步 · 初始 ε 闭包");
   await stop();
   await start();
@@ -89,8 +103,20 @@ try {
   const course = await (await fetch(url + "/api/course?id=" + id)).json();
   const [wrong, retry, fresh] = course.history;
   assert.equal(wrong.errors.length, 1);
+  assert.equal(wrong.diagnosis.corrected, "漏看条件");
+  assert.equal(course.history.length, 3);
   assert(retry.reviewed && !retry.independent && retry.key === wrong.key);
   assert(fresh.independent && fresh.key !== wrong.key && !fresh.errors.length);
+  // Only the browser clock advances. No server-side delayed credit is minted.
+  await p.clock.setFixedTime(new Date(fresh.at + 86401000));
+  await p.reload();
+  await see("换题或复测 1 项");
+  await click("查看待办");
+  await click("开始复习 →");
+  await p.locator("#answer").waitFor();
+  const due = await (await fetch(url + "/api/course?id=" + id)).json();
+  assert(!course.history.some((a) => a.key === due.lesson.key));
+  console.log("PASS 模拟隔日重开待办指向未见题");
   console.log(
     "PASS 真实课件 → 导读 → 零基础 → 漏写初态 → 补习重启 → 重做 → 新题判分",
   );

@@ -3,6 +3,14 @@ import { questionKey } from "./questions.js";
 
 // These cards describe the task, never a particular question's solution.
 export const coaching = {
+  spool: {
+    plain:"大家可以同时提交，打印机仍一次只印一个作业。",
+    inputs:"区分正在打印的剩余页数、前方等待的页数、自己和后来者。",
+    terms:"假脱机（SPOOLing）用磁盘暂存输入输出。输出井存数据，队列管顺序。先来先服务就是按到达顺序处理。",
+    use:"本练习限定单台、先来先服务和恒定速度。多台或抢占式调度不能照搬。",
+    steps:["先把自己之前的工作圈出来。","用前方剩余总页数除以每秒打印页数，得到等待时间。","加上自己的打印时间，得到从提交到完成的总时长。"],
+    check:"后来的作业不影响自己；自己的耗时不计入等待。"
+  },
   first: {
     plain: "先找每个符号串能从什么字符开始，再找指定符号后面可以紧跟什么。",
     inputs:

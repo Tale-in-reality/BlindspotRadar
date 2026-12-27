@@ -103,6 +103,13 @@ function show(next) {
     learn: learn,
     history: historyView,
   }[tab]();
+  if (!c?.practicing && c?.groups?.length && ["guide","learn","plan"].includes(tab)) {
+    const due=c.topics.filter(t=>t.due && t.due<=Date.now());
+    if (due.length) {
+      const repair=due.filter(t=>t.state==="需补习").length;
+      $("#main").insertAdjacentHTML("afterbegin",`<aside class="tip row"><b>今日待办 · 补习 ${repair} 项，换题或复测 ${due.length-repair} 项</b>${btn("查看待办","radar","","link")}</aside>`);
+    }
+  }
   if ($("#answer")) {
     const item = sessionStorage.getItem(draftId());
     const saved = item ? JSON.parse(item) : c.lesson;
@@ -209,6 +216,24 @@ ${g.cards.map((k) => `<div class="part"><div class="row"><div><em>#${k.id + 1} �
     )
     .join("")}`;
 }
+function checkpoint(path) {
+  if (!path) return "";
+  return `<article><small>跟做自检 · 可反复试，不计入独立成绩</small>
+    ${path.checks.map((item,i)=>`<div class="part"><b>${h(item.question)}</b>
+      <div class="row">${item.choices.map((choice,j)=>btn(choice,"checkpoint",i+":"+j,"ghost")).join("")}</div>
+      <p role="status"></p></div>`).join("")}</article>`;
+}
+function diagnosisPanel(r) {
+  const d = r.diagnosis;
+  if (!d) return "";
+  return `<aside class="tip"><b>${d.repeated?"同一步再次出错 · 换一种讲法":"疑似错因 · 可更正"}</b>
+    <p>依据：${h(d.field)} 出错，${r.confidence>=3?"提交时较有把握":r.confidence?"提交时把握不足":"未记录把握"}。系统推测：${h(d.cause)}。</p>
+    ${d.probe?`<div class="part"><strong>错因小测 · 不计独立成绩</strong><p>${h(d.probe.question)}</p>
+      ${d.proof?`<p>你选了：${h(d.probe.choices[d.proof.choice])} · ${d.proof.pass?"规则判断正确，回查原题条件。":"这条规则还需补习。"}${h(d.proof.why)}</p>`:d.probe.choices.map((v,i)=>btn(v,"probe",i,"ghost")).join("")}</div>`:""}
+    <label>我的判断 <select id="cause">${d.options.map(v=>`<option ${v===(d.corrected||d.cause)?"selected":""}>${h(v)}</option>`).join("")}</select></label>
+    ${btn("更新错因","diagnosis","","ghost")}
+    <p>${d.corrected?"已更正为 "+h(d.corrected)+"。":""}下一步：${h(d.advice)}</p></aside>`;
+}
 function learn() {
   const l = c.lesson,
     p = c.pages?.[c.active],
@@ -218,9 +243,12 @@ function learn() {
     const ex = l.example;
     const f = l.foundation;
     const foundation = f ? `<section class="box"><small>零基础起步 · 本地讲解</small><p>${h(f.plain)}</p>
+      ${l.path?`<p>为什么先学：${h(l.path.need)}</p>
+      <details><summary>换个讲法 · 类比与推导</summary><p>${h(l.path.contrast)}</p><p>${h(l.path.deep)}</p><b>不能照搬的情况</b><p>${h(l.path.boundary)}</p></details>
+      ${l.path.notation.map(n=>'<p class="tip">'+h(n)+'</p>').join("")}`:""}
       <details><summary>读懂符号和术语</summary><p>${h(f.terms)}</p></details>
       <details><summary>什么时候用，第一步做什么</summary><p>${h(f.use)}</p><p>${h(f.inputs)}</p><ol>${f.steps.map(s=>"<li>"+h(s)+"</li>").join("")}</ol><p>自查：${h(f.check)}</p></details></section>` : "";
-    content = `${foundation}${l.remedy ? `<aside class="tip"><strong>补习错步 · ${h(l.remedy.field)}</strong><p>${h(l.remedy.rule)}</p><p>${h(l.remedy.check)}</p><em>原答案已保留。此次重做单独记录，下一道新题再验证。</em></aside>` : ""}${l.explanation ? `<aside class="ai-note"><small>AI 补充讲解 · 请对照原文</small><h3>${h(l.explanation.title)}</h3><p>${h(l.explanation.intro)}</p><ul>${l.explanation.points.map((t) => "<li>" + h(t) + "</li>").join("")}</ul></aside>` : ""}<p class="intro">${h(l.intro)}</p><ol>${l.points.map((s) => `<li>${h(s)}</li>`).join("")}</ol>${ref(p)}
+    content = `${foundation}${l.remedy ? `<aside class="tip"><strong>补习错步 · ${h(l.remedy.field)}</strong>${l.remedy.alternate?`<p><b>换一种方法：</b>${h(l.remedy.alternate)}</p>`:""}<p>${h(l.remedy.advice)}</p><p>${h(l.remedy.rule)}</p><p>${h(l.remedy.check)}</p><em>原答案已保留。此次重做单独记录，下一道新题再验证。</em></aside>` : ""}${l.explanation ? `<aside class="ai-note"><small>AI 补充讲解 · 请对照原文</small><h3>${h(l.explanation.title)}</h3><p>${h(l.explanation.intro)}</p><ul>${l.explanation.points.map((t) => "<li>" + h(t) + "</li>").join("")}</ul></aside>` : ""}<small>${l.method==="recall"?"原文提炼":"本地补充讲义 · 与课程出处分列"}</small><p class="intro">${h(l.intro)}</p><ol>${l.points.map((s) => `<li>${h(s)}</li>`).join("")}</ol>${ref(p)}
  ${
    ex
      ? `<article><small>例题拆解</small><h3>${h(ex.prompt)}</h3><ol>${[
@@ -232,6 +260,7 @@ function learn() {
          )}</ol><strong>${ex.fields.map((f, i) => h(f) + "：" + h(ex.answers[i])).join("　")}</strong></article>`
      : ""
  }
+ ${checkpoint(l.path)}
  <div class="row">${list.ai ? btn("生成本段 AI 精讲", "ai", p.id, "ghost") : btn("换一段资料", "guide", "", "link")}${ex ? btn(l.resume ? "回到原题 →" : l.freshCount ? "独立做一道新题 →" : "新题已用完，重练旧题", "practice") : btn("查看复习计划", "plan")}</div>`;
   } else if (l.stage === "practice")
     content = `<article><small>${l.answerSeen ? "已看同题答案 · 仅作练习" : l.repeat || l.promptSeen ? "已见题 · 本次重练" : l.helpLevel ? "已使用帮助" : l.index ? "换题验证" : "独立练习"}</small><h3>${h(q.prompt)}</h3></article>
@@ -254,7 +283,8 @@ function learn() {
       <h3>${h(q.prompt)}</h3><p>你的答案：${h(answers.join(" / "))}　参考答案：${h(correct.join(" / "))}</p>
       ${errors.map((e) => `<h3>${h(e.name)}：${h(e.given)} → ${h(e.answer)}</h3><p>${h(e.help)}</p>`).join("")}
       ${steps?.length ? `<details><summary>查看完整步骤</summary><ol>${(l.method === "cache" ? [...steps].reverse() : steps).map((t) => "<li>" + h(t) + "</li>").join("")}</ol></details>` : ""}</article>
-      <p class="tip">${errors.length ? (confidence >= 3 ? "先核对自己选用的方法与适用条件，再做一题。" : "先回看出错的这一步，再独立换题验证。") : !independent || confidence === 1 ? "需要再用未见过的题目独立验证。" : l.result.delayed ? "本次间隔复测通过。" : c.exam && c.history.at(-1).at + 86400000 >= c.exam.exam ? "距考试不足一次完整的 24 小时间隔，考前无法完成延迟复测。" : "24 小时后可复测，具体安排请查看突击计划。"}</p>
+      ${diagnosisPanel(l.result)}
+      <p class="tip">${errors.length ? (confidence >= 3 ? "先核对自己选用的方法与适用条件，再做一题。" : "先回看出错的这一步，再独立换题验证。") : confidence === 2 && independent ? "答对但不太确定，先独立换题验证，不必重学整节。" : !independent || confidence === 1 ? "需要再用未见过的题目独立验证。" : l.result.delayed ? "本次间隔复测通过。" : c.exam && c.history.at(-1).at + 86400000 >= c.exam.exam ? "距考试不足一次完整的 24 小时间隔，考前无法完成延迟复测。" : "24 小时后可复测，具体安排请查看突击计划。"}</p>
       <div class="row">${(errors.length ? btn("补习错步并重做原题", "remedy", "", "ghost") : btn("回看讲义", "review", "", "ghost")) + btn("查看盲区", "radar", "", "link") + btn(!l.freshCount ? "新题已用完，重练旧题" : errors.length ? "已补习，换题验证 →" : "继续练习 →", "next")}</div>`;
   }
   return `<section class="box"><small>${l.stage === "practice" ? "使用提示、回看讲义或查看解析后，本题不计独立通过" : h(l.source)}</small><h2>${l.stage === "practice" ? "试着自己做一遍" : h(l.concept)}</h2>${content}</section>`;
@@ -291,7 +321,7 @@ function historyView() {
       .reverse()
       .map(
         (r) =>
-          `<div class="part"><em>${new Date(r.at).toLocaleString()} · ${attemptLabel(r)}</em><h3>${h(r.title)} · ${!r.verified ? "未核验" : r.errors.length ? "需补习" : "正确"}</h3><p>${h(r.prompt)}</p>${r.source ? `<em>${h(r.source.name)} · ${h(r.source.loc)} · ${r.valid ? '<a href="/library?id=' + c.id + "&file=" + r.source.file + "&part=" + (r.source.part || 0) + '">核对原文</a> · ' : "来源已变化或不在范围 · "}${r.confidence ? ["", "猜测", "不确定", "比较确定", "非常确定"][r.confidence] : "把握未记录"} · ${Math.round(r.elapsed / 1000)} 秒</em><br>` : ""}${r.firstAnswers ? "首次填写：" + h(r.firstAnswers.join(" / ")) + "<br>" : ""}你的答案：${h(r.answers.join(" / "))}　参考：${h(r.correct.join(" / "))}${r.errors.map((x) => `<p>${h(x.help)}</p>`).join("")}</div>`,
+          `<div class="part"><em>${new Date(r.at).toLocaleString()} · ${attemptLabel(r)}</em><h3>${h(r.title)} · ${!r.verified ? "未核验" : r.errors.length ? "需补习" : "正确"}</h3><p>${h(r.prompt)}</p>${r.source ? `<em>${h(r.source.name)} · ${h(r.source.loc)} · ${r.valid ? '<a href="/library?id=' + c.id + "&file=" + r.source.file + "&part=" + (r.source.part || 0) + '">核对原文</a> · ' : "来源已变化或不在范围 · "}${r.confidence ? ["", "猜测", "不确定", "比较确定", "非常确定"][r.confidence] : "把握未记录"} · ${Math.round(r.elapsed / 1000)} 秒</em><br>` : ""}${r.firstAnswers ? "首次填写：" + h(r.firstAnswers.join(" / ")) + "<br>" : ""}你的答案：${h(r.answers.join(" / "))}　参考：${h(r.correct.join(" / "))}${r.hintsUsed?.length?`<details><summary>用过的提示 · ${r.hintsUsed.length} 步</summary>${r.hintsUsed.map(x=>"<p>"+h(x.title)+" · "+h(x.text || "仅记录已查看，不展示答案")+"</p>").join("")}</details>`:""}${r.diagnosis?`<p>错步：${h(r.diagnosis.field)} · ${r.diagnosis.corrected?"自评":"推测"}：${h(r.diagnosis.corrected||r.diagnosis.cause)}。下一步：${h(r.diagnosis.advice)}</p>`:""}${r.errors.map((x) => `<p>${h(x.help)}</p>`).join("")}</div>`,
       )
       .join("") || "完成一道独立练习后，这里会保留答案和补习记录。"
   }</section>`;
@@ -347,6 +377,16 @@ document.onclick = (e) => {
     id = Number(b.dataset.id);
   run(
     async () => {
+      if (a === "checkpoint") {
+        const [i,j] = b.dataset.id.split(":").map(Number);
+        const item=c.lesson.path.checks[i];
+        b.closest(".part").querySelector('[role="status"]').textContent =
+          (item.answer===j?"这一步对了。":"再试一次。")+item.why;
+        return;
+      }
+      if (a === "probe") return action(a,{choice:id});
+      if (a === "diagnosis") return action(a,{cause:$("#cause").value});
+      if (a === "repairTopic") return action(a,{id,attemptId:c.topics.find(t=>t.repairPage===id)?.attemptId});
       if (a === "demo") {
         let f = new FormData();
         f.set("name", "示例 · 计算机组成原理");

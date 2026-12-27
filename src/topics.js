@@ -221,7 +221,7 @@ export function analyze(c, now = Date.now()) {
     const confirmed =
       previous?.independent &&
       !previous.errors.length &&
-      previous.confidence !== 1 &&
+      previous.confidence !== 1 && previous.confidence !== 2 &&
       last.at - previous.at >= 86400000;
     const state = !last
       ? t.opened
@@ -229,7 +229,7 @@ export function analyze(c, now = Date.now()) {
         : "未验证"
       : last.errors.length
         ? "需补习"
-        : !last.independent || last.confidence === 1
+        : !last.independent || last.confidence === 1 || last.confidence === 2
           ? "待换题"
           : confirmed
             ? "已复测"
@@ -246,7 +246,9 @@ export function analyze(c, now = Date.now()) {
         last.errors[0].name +
         "」这一步，换一道题验证。"
       : state === "待换题"
-        ? "上次猜对、回看或已做过，请独立完成另一题。"
+        ? last.confidence === 2 && last.independent
+          ? "上次虽答对但不确定，先换一题验证，不必重学整节。"
+          : "上次猜对、回看或已做过，请独立完成另一题。"
         : state === "待复测"
           ? "间隔一天后再用新题验证。"
           : null;
@@ -279,6 +281,9 @@ export function analyze(c, now = Date.now()) {
       state,
       due,
       reminder,
+      attemptId: last?.attemptId,
+      repairPage: last?.errors.length && last.attemptId
+        ? t.refs.find(r=>c.lessons?.[r.id]?.result?.attemptId===last.attemptId)?.id : undefined,
       attempts: attempts.length,
       independent: independent.length,
       passed: passed.length,

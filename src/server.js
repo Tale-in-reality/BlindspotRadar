@@ -1,3 +1,4 @@
+import { pathway, reviseDiagnosis } from "./pathway.js";
 import { pageLinks } from "./word-links.js";
 import { exportEvidence, previewEvidence, applyEvidence, undoEvidence, rename } from "./exchange.js";
 import { questionRecord } from "./assignment.js";
@@ -218,6 +219,7 @@ function view(c, library = false, calculated, browse = false) {
         : !library && lesson
           ? {
               ...lesson,
+              path: lesson.stage === "lesson" ? pathway(lesson,c.pages[c.active]) : undefined,
               foundation: lesson.stage === "lesson" ? coaching[lesson.method] : undefined,
               freshCount: unseenKeys(c,lesson).size,
               questions: undefined,
@@ -574,6 +576,21 @@ async function update(c, b) {
       finishTask(c, topic, Date.now(), minutes);
       break;
     }
+    case "probe":
+      if (!Number.isInteger(b.choice)) throw Error("请选择诊断答案");
+      reviseDiagnosis(c,undefined,b.choice);
+      break;
+    case "diagnosis":
+      reviseDiagnosis(c,b.cause);
+      break;
+    case "repairTopic": {
+      if (!c.groups.length || !p?.on || p.unverified || !b.attemptId ||
+          !analyze(c).some(t=>t.repairPage===p.id && t.attemptId===b.attemptId))
+        throw Error("补习任务已变化，请刷新盲区列表");
+      c.active=p.id;
+      revisitError(c.lessons[p.id]);
+      break;
+    }
     case "remedy":
       revisitError(L);
       break;
@@ -603,7 +620,7 @@ async function update(c, b) {
   const active = c.lessons[c.active];
   if (
     active?.stage === "lesson" &&
-    ["open", "review", "ai", "remedy"].includes(b.action)
+    ["open", "review", "ai", "remedy","repairTopic"].includes(b.action)
   ) {
     recordExposure(
       c,

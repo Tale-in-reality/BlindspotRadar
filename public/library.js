@@ -249,11 +249,12 @@ function renderEvidence(openId) {
     }</details>`,
     )
     .join("");
+  const pending=items.filter(q=>!q.confirmed);
   const questions = items
     .map(
       (
         q,
-      ) => `<details ${q.id === openId ? "open" : ""}><summary>${h(q.name)} · ${q.number ? "第 " + h(q.number) + " 题" : "题号待核对"} · ${h(q.status)}</summary>
+      ) => `<details data-review="${q.confirmed?"done":"pending"}" ${q.id === openId ? "open" : ""}><summary>${h(q.name)} · ${q.number ? "第 " + h(q.number) + " 题" : "题号待核对"} · ${h(q.status)}</summary>
     <pre>${h(q.stem)}</pre>${q.refs.map(source).join("")}
     ${q.mine ? "<p>我的作答　" + h(q.mine) + "</p>" : ""}${q.comment ? "<p>批注　" + h(q.comment) + "</p>" : ""}
     ${q.candidates
@@ -273,8 +274,13 @@ function renderEvidence(openId) {
       : "") +
     (items.length
       ? `<details ${openId ? "open" : ""}><summary>作业与思考题 · ${items.length} 题</summary>
+     <label><input type="checkbox" id="reviewQueue">只看待复核 · ${pending.length} 题（含冲突、未确认和缺答案）</label>
      <p>同组同题号的答案只列为候选。请先核对来源，确认结果仅供复习，不参与自动判分。</p>${questions}</details>`
       : "");
+  const queue=$("reviewQueue");
+  if (queue) queue.onchange=()=>{
+    for(const row of root.querySelectorAll('[data-review="done"]')) row.hidden=queue.checked;
+  };
 }
 function report() {
   renderEvidence();
