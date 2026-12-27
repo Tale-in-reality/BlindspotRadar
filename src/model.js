@@ -23,7 +23,7 @@ const overview = object({
   chapter: string,
   essentials: array(string, 2, 5),
 });
-async function ask(system, content, schema) {
+export async function ask(system, content, schema, limit = 1800) {
   const url = process.env.AI_ENDPOINT;
   if (!url || !process.env.AI_MODEL) throw Error("模型未配置");
   const native = url.endsWith("/api/chat");
@@ -45,7 +45,7 @@ async function ask(system, content, schema) {
   if (native)
     Object.assign(body, {
       format: schema,
-      options: { num_ctx: 6144, num_predict: 1800, temperature: 0.1 },
+      options: { num_ctx: 6144, num_predict: limit, temperature: 0.1 },
     });
   else body.temperature = 0.15;
   const response = await fetch(url, {

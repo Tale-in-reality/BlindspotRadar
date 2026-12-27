@@ -1,4 +1,5 @@
 import { pathway, reviseDiagnosis } from "./pathway.js";
+import { teach,tutorView,comparisonView } from "./tutor-session.js";
 import { pageLinks } from "./word-links.js";
 import { exportEvidence, previewEvidence, applyEvidence, undoEvidence, rename } from "./exchange.js";
 import { questionRecord } from "./assignment.js";
@@ -158,6 +159,8 @@ function view(c, library = false, calculated, browse = false) {
       label: labelOf(c, p),
       hidePreview: matches(p.text.slice(0, 90)).length > 0,
     })),
+    comparison: library || practicing ? undefined : comparisonView(c,blocked),
+    tutorials: library || practicing ? undefined : tutorView(c,blocked),
     overview: c.overview,
     papers: library ? undefined : paperEvidence(c),
     canUndoLabels: Boolean(c.labelUndo?.length),
@@ -301,6 +304,19 @@ async function update(c, b) {
   const p = Number.isInteger(b.id) ? c.pages[b.id] : null,
     L = c.lessons[c.active];
   switch (b.action) {
+    case "compareMethods":
+    case "textbook":
+    case "explain":
+    case "variation":
+    case "checkVariation":
+      try {
+        await teach(c,b);
+      } catch (error) {
+        if (error instanceof SyntaxError || error instanceof TypeError || error.name==="TimeoutError")
+          throw Error("AI 返回无效或超时，已保留原进度，可用本地讲义");
+        throw error;
+      }
+      break;
     case "manual": {
       const { included, markdown } = manual(c);
       for (const l of Object.values(c.lessons)) {
@@ -679,6 +695,7 @@ const assets = {
   "/library.js": ["library.js", "text/javascript"],
   "/slides.js": ["slides.js", "text/javascript"],
   "/library.css": ["library.css", "text/css"],
+  "/tutor.js": ["tutor.js", "text/javascript"],
   "/study.js": ["study.js", "text/javascript"],
   "/study.css": ["study.css", "text/css"],
   "/app.js": ["app.js", "text/javascript"],
