@@ -262,11 +262,20 @@ export function syllabus(c, blocked) {
       const earlier = sections.at(-1) ?? chapters.at(-1)?.sections.at(-1);
       const recap = earlier?.rows.filter((r) => r.rank !== 3).slice(0, 2) ?? [];
       const body = rows.map((r) => c.pages[r.id].text).join("\n");
-      const background = [];
+      const background = [],
+        ambiguous = [];
       const known = new Set();
       for (const def of definitions) {
         if (known.has(def.term) || !body.includes(def.term)) continue;
         known.add(def.term);
+        if (
+          definitions.some(
+            (other) => other.term === def.term && other.quote !== def.quote,
+          )
+        ) {
+          ambiguous.push(def.term);
+          continue;
+        }
         background.push(def);
         if (background.length >= 4) break;
       }
@@ -293,6 +302,7 @@ export function syllabus(c, blocked) {
           excerpt: r.excerpt.slice(0, 100),
         })),
         background,
+        ambiguous,
         lesson: groundedLesson(c, rows, lesson, blocked),
       });
       for (const row of rows) {
@@ -301,9 +311,15 @@ export function syllabus(c, blocked) {
           const m = line
             .trim()
             .match(
-              /^([\p{L}][\p{L}\d]{1,15})(?:是指|指的是|是由|是将|称为|定义为|简称为|表示|是一个|是一种)(.{5,})/u,
+              /^([\p{L}][\p{L}\d]{1,15})(?:是指|指的是|是由|是将|称为|定义为|简称为|表示|是一个|是一种|：)(.{5,})/u,
             );
-          if (m && definitions.length < 1200)
+          if (
+            m &&
+            !/^(?:方法|步骤|说明|注意|要求|定义|例如|总结|答案|原因|问题|特点|作用)$/.test(
+              m[1],
+            ) &&
+            definitions.length < 1200
+          )
             definitions.unshift({
               term: m[1],
               id: row.id,
@@ -315,7 +331,25 @@ export function syllabus(c, blocked) {
     }
     chapters.push({ name: ch ? "第 " + ch + " 章" : "未标章号", sections });
   }
-  return { chapters, clusters: cluster(questions), count: items.length };
+  const owners = new Map(),
+    dependencies = [];
+  for (const { sections } of chapters)
+    for (const section of sections) {
+      for (const d of section.background)
+        dependencies.push({
+          from: owners.get(d.id),
+          to: section.key,
+          term: d.term,
+          id: d.id,
+        });
+      for (const row of section.rows) owners.set(row.id, section.key);
+    }
+  return {
+    chapters,
+    dependencies,
+    clusters: cluster(questions),
+    count: items.length,
+  };
 }
 
 export async function writeSection(c, key, blocked) {

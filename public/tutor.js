@@ -3,6 +3,7 @@ const tutorActions = [
   "textbook",
   "explain",
   "variation",
+  "extractTask",
   "compound",
   "inferMethod",
   "verifiedTask",
@@ -32,7 +33,7 @@ function tutorialCard(u) {
 }
 function exerciseCard(q) {
   if (q.kind === "compound")
-    return `<article><h3>分项自测</h3><p>${h(q.question)}</p>${q.submission ? `<b>${q.submission.match ? "全部吻合" : "请复查未吻合项"}</b><p>${h(q.submission.reason)}</p>${q.submission.parts.map((x, i) => `<p>${i + 1}. ${h(x.label)}：${h(x.value)} · ${x.match ? "吻合" : "应为 " + h(x.answer)}（${h(x.reason)}）</p>`).join("")}<small>原文：${h(q.evidence)}</small>` : q.fields.map((x, i) => `<label>${i + 1}. ${h(x)}<input name="compoundPart" maxlength="120" autocomplete="off"></label>`).join("") + btn("逐项核对", "checkVariation", sectionId)}</article>`;
+    return `<article><h3>分项自测</h3><p>${h(q.question)}</p>${q.submission ? `<b>${q.submission.match ? "全部吻合" : "请复查未吻合项"}</b><p>${h(q.submission.reason)}</p>${q.submission.parts.map((x, i) => `<p>${i + 1}. ${h(x.label)}：${h(x.value)} · ${x.match ? "吻合" : "参考 " + h(x.answer)}（${h(x.reason)}）</p>`).join("")}<small>原文：${h(q.evidence)}</small>` : q.fields.map((x, i) => `<label>${i + 1}. ${h(x)}<input name="compoundPart" maxlength="120" autocomplete="off"></label>`).join("") + btn("逐项核对", "checkVariation", sectionId)}</article>`;
 
   const exact = q.kind === "gap",
     rule = ["arithmetic", "production"].includes(q.kind);
@@ -56,6 +57,10 @@ function methodComparison() {
  ${m.ids.map((id, i) => "<b>材料 " + (i + 1) + "</b>" + ref(c.pages[id])).join("")}
  <p>如何识别：${h(m.cues)}</p><p>解题方法：${h(m.process)}</p>
  <p>不能照搬：${h(m.exceptions)}</p><p>验算：${h(m.selfCheck)}</p></article>`;
+}
+function stepSource(item) {
+  if (!item) return "";
+  return `<small>${h(item.status)}${item.quote ? " · 本段第 " + (item.offset + 1) + " 字起：" + h(item.quote) : ""}</small>`;
 }
 function tutorView() {
   if (!c.groups.length)
@@ -113,7 +118,11 @@ function tutorView() {
            probe: "换条件试试",
          },
        )
-         .map(([k, label]) => `<p><b>${label}</b> · ${h(u.methodCard[k])}</p>`)
+         .map(([k, label]) =>
+           u.methodCard.trace?.[k] && !u.methodCard.trace[k].quote
+             ? `<details><summary>${label} · 无充分依据，展开复核</summary><p>${h(u.methodCard[k])}</p></details>`
+             : `<p><b>${label}</b> · ${h(u.methodCard[k])}</p>${stepSource(u.methodCard.trace?.[k])}`,
+         )
          .join("")}</article>`
      : ""
  }
@@ -131,11 +140,13 @@ function tutorView() {
    )
    .join("")}
  <label>我没懂的地方（可选）<input id="doubt" maxlength="300" placeholder="例如：为什么不能省略第二步？"></label>
- <select id="explainMode" aria-label="讲解方式"><option value="simple">生活类比</option><option value="deep">逐步推导</option><option value="contrast">对比正反例</option><option value="prerequisite">补前置知识</option></select>
+ ${u?.guide ? `<p>根据自测：${h(u.guide.reason)}</p>` : ""}
+ <select id="explainMode" aria-label="讲解方式"><option value="adaptive">按自测调整</option><option value="simple">生活类比</option><option value="deep">逐步推导</option><option value="contrast">对比正反例</option><option value="prerequisite">补前置知识</option></select>
  ${btn("针对疑问讲解", "explain", p.id)}<em>保留最近三次讲解，可接续上一轮自检问题和本段方法原理。</em></section>`
      : ""
  }
  <section class="box" id="variants"><h3>迁移自测</h3><p>短答按原文字面核对，不计入独立掌握、模考或复测成绩。</p>
+ ${(!q || q.submission) && qs.length < 10 ? btn("多解取证练习", "extractTask", p.id) : ""}
  ${(!q || q.submission) && qs.length < 10 ? btn("分步验算或多空回忆", "compound", p.id) : ""}
  ${q ? exerciseCard(q) : ""}
  ${(!q || q.submission) && c.syllabus?.chapters.some((ch) => ch.sections.some((s) => s.rows.some((r) => r.id === p.id && r.canVerify))) ? btn("做一道可验算题", "verifiedTask", p.id) : ""}
@@ -167,7 +178,12 @@ async function tutorAction(a, id) {
     const fields = document.querySelectorAll("[name=compoundPart]");
     if (fields.length) extra.answers = Array.from(fields, (x) => x.value);
     else extra.answer = $("#tutorAnswer").value;
-  } else if (list.ai && a !== "verifiedTask" && a !== "compound") {
+  } else if (
+    list.ai &&
+    a !== "verifiedTask" &&
+    a !== "compound" &&
+    a !== "extractTask"
+  ) {
     if (a === "explain") {
       extra.mode = $("#explainMode").value;
       extra.doubt = $("#doubt").value;
@@ -178,7 +194,7 @@ async function tutorAction(a, id) {
           ids.length +
           " 段正文（每段最多 1600 字）" +
           (a === "explain"
-            ? "和本次问题、上一轮自检问题及方法原理（如有）"
+            ? "和本次问题、上一轮自检问题、原文方法原理及自适应模式下的自测反馈（不含作答原文）（如有）"
             : a === "variation"
               ? "和最近三条变式题干"
               : "") +
@@ -228,6 +244,18 @@ function readerView() {
  </section>
  <article>${s.bridge ? "<small>接上节：" + h(s.bridge) + "</small>" : ""}
  ${s.recap.map((r) => `<p>回顾 · ${h(r.excerpt)}</p>${ref(c.pages[r.id])}`).join("")}
+ ${
+   sy.dependencies?.length
+     ? `<details><summary>知识依赖图 · ${sy.dependencies.length} 条候选关系（术语复现不等于必修）</summary>${sy.dependencies
+         .map((e) => {
+           const a = sections.findIndex((x) => x.key === e.from),
+             b = sections.findIndex((x) => x.key === e.to);
+           return `<p>${btn("第" + (a + 1) + "节", "readPart", a, "link")} → ${h(e.term)} → ${btn("第" + (b + 1) + "节", "readPart", b, "link")}</p>`;
+         })
+         .join("")}</details>`
+     : ""
+ }
+ ${s.ambiguous?.length ? "<p>定义有分歧，暂不自动引用：" + h(s.ambiguous.join("、")) + "</p>" : ""}
  ${s.background.map((d) => `<p>前置术语 · ${h(d.quote)}</p>${ref(c.pages[d.id])}`).join("")}
  ${l ? `<small>AI 串讲 · 基于每段前 350 字，请对照下方资料</small><h2>${h(l.goal)}</h2><p>${h(l.basics)}</p><h3>从原理到步骤</h3><p>${h(l.steps)}</p><h3>跟做示例</h3><p>${h(l.example)}</p><aside class="tip">${h(l.pitfall)}</aside>` : "<h3>本节原文导学</h3>"}
  ${s.rows.map((r) => `<h3>${["概念", "理解", "示例", "练习"][r.rank]} · ${h(r.title)}</h3><p>${h(r.excerpt)}</p>${ref(c.pages[r.id])}${btn("追问与自测", "tutor", r.id, "link")}`).join("")}

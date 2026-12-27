@@ -82,7 +82,7 @@ export function compound(text, old = []) {
       const question =
         "改变首个数后，逐步计算 " +
         changed +
-        " 。填写整数、有限小数或分数，最后一步为最终结果。";
+        " 。按栏填整数、小数或分数。也可按实际计算顺序逐行填“步骤号:值”，独立步骤可互换，引用前须先算出。";
       const key = hash(question);
       if (!seen.has(key))
         return {
@@ -144,6 +144,9 @@ export function gradeParts(q, values) {
     values.some((x) => typeof x !== "string" || !x.trim() || x.length > 120)
   )
     throw Error("请按顺序填完各项，每项最多120字");
+  if (q.extract) return gradeExtract(q, values);
+  if (q.numeric && values.some((x) => /[:：]/.test(x)))
+    return gradeRoute(q, values);
   const parts = q.answers.map((answer, i) => ({
     ...evaluate({ kind: q.numeric ? "arithmetic" : "gap", answer }, values[i]),
     answer,
@@ -156,5 +159,116 @@ export function gradeParts(q, values) {
     reason: q.numeric
       ? "逐步精确验算，不以终值代替过程"
       : "仅核对原文字面，不判定推理能力",
+  };
+}
+
+// A route is a permutation of step identifiers, not a permutation of values.
+// A downstream correct value never repairs a missing or incorrect dependency.
+function gradeRoute(q, values) {
+  const seen = new Set(),
+    valid = new Set();
+  const parts = values.map((value) => {
+    const m = value.trim().match(/^([1-6])\s*[:：]\s*(.+)$/);
+    const id = Number(m?.[1]),
+      label = q.fields[id - 1];
+    if (!label || seen.has(id))
+      throw Error("每行填写 步骤号:值，每个步骤恰好出现一次");
+    seen.add(id);
+    const answer = q.answers[id - 1];
+    const check = evaluate({ kind: "arithmetic", answer }, m[2]);
+    const missing = [...label.matchAll(/第(\d+)步结果/g)]
+      .map((x) => Number(x[1]))
+      .filter((x) => !valid.has(x));
+    if (!missing.length && check.match) valid.add(id);
+    return {
+      ...check,
+      label: "步骤" + id + " · " + label,
+      answer,
+      match: valid.has(id),
+      reason: missing.length
+        ? "请先正确完成步骤 " + missing.join("、")
+        : check.reason,
+    };
+  });
+  return {
+    parts,
+    value: values.join("；"),
+    match: valid.size === values.length,
+    reason: "逐步核对依赖和精确值，独立步骤允许换序",
+  };
+}
+
+// The alternatives are bounded by actual source spans, not model judgment.
+export function extractTask(text, old = []) {
+  if (old.length >= 10) return;
+  const used = old
+    .flatMap((q) => q.targets || [])
+    .map((answer) => ({ answer }));
+  const targets = [],
+    answers = [];
+  for (let i = 0; i < 15 && answers.length < 3; i++) {
+    const fresh = text
+      .split(/[。；！？\n]/)
+      .filter((line) => !targets.some((t) => line.includes(t)))
+      .join("\n");
+    const g = gap(fresh, used) ?? gap(text, used);
+    if (!g) break;
+    used.push(g);
+    if (
+      /^(?:不是|而是|就是|不能|这个|这些|那些|一种|具体|步骤|用词|通过|一般|包括|方法|需要|主要|可以|一个|上述)$/.test(
+        g.answer,
+      ) ||
+      g.evidence.length < g.answer.length + 8 ||
+      targets.some((x) => x.includes(g.answer) || g.answer.includes(x))
+    )
+      continue;
+    const at = Math.min(
+      Math.max(0, g.evidence.indexOf(g.answer) - 4),
+      g.evidence.length - g.answer.length - 8,
+    );
+    const sample = g.evidence.slice(at, at + g.answer.length + 8).trim();
+    if (sample.length < g.answer.length + 6 || answers.includes(sample))
+      continue;
+    targets.push(g.answer);
+    answers.push(sample);
+  }
+  if (targets.length < 2) return;
+  const question =
+    "开卷找依据：每栏摘录包含指定词的任一连续原文，除指定词外至少再写6个字符，限同一句，不可重复使用相同摘录。只核对出处，不评定解释。";
+  return {
+    kind: "compound",
+    key: hash(question, targets),
+    question,
+    extract: true,
+    targets,
+    answers,
+    fields: targets.map((x) => "含「" + x + "」的原句片段"),
+    evidence: text,
+  };
+}
+function gradeExtract(q, values) {
+  const lines = q.evidence.split(/[。；！？\r\n]/);
+  const seen = new Set();
+  const parts = values.map((v, i) => {
+    const value = v.trim(),
+      target = q.targets[i];
+    const reason = seen.has(value)
+      ? "重复摘录"
+      : !value.includes(target)
+        ? "缺少指定词"
+        : value.length < target.length + 6
+          ? "上下文过短"
+          : !lines.some((s) => s.includes(value))
+            ? "未找到连续原句"
+            : "原文定位成功";
+    const match = reason === "原文定位成功";
+    if (match) seen.add(value);
+    return { value, label: q.fields[i], match, answer: q.answers[i], reason };
+  });
+  return {
+    parts,
+    value: values.join("；"),
+    match: parts.every((x) => x.match),
+    reason: "按指定词与上下文定位，展示的是一种可行摘录",
   };
 }

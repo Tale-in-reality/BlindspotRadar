@@ -37,12 +37,19 @@ export async function inferMethod(text, blocked) {
     required: names,
     additionalProperties: false,
   };
+  const stages = ["given", "principle", "first", "next", "verify"];
+  for (const name of stages) {
+    schema.properties[name + "Ref"] = { type: "string" };
+  }
+  schema.required = Object.keys(schema.properties);
   const result = await ask(
-    "从编号材料归纳一种可迁移的解题方法。不要解原题。区分材料明确任务和可推测的练习。没有现成题目时从概念、实验原理或操作序列设计一项可检查的学习任务。family写具体题型，cue只填最有力的原文编号数字，从0开始。given写已知事实，goal写要交付的结果，principle用初学者听得懂的话解释为什么，first和next各写一个有先后关系的具体操作，verify写独立验算方法，exception写不能直接套用的边界，probe换一个条件追问。保留符号，资料缺失就说明，不能虚构原卷、成绩或参数。每项限80字。",
+    "从编号材料归纳一种可迁移的解题方法。不要解原题。区分材料明确任务和可推测的练习。没有现成题目时从概念、实验原理或操作序列设计一项可检查的学习任务。family写具体题型，cue只填最有力的原文编号数字，从0开始。given写已知事实，goal写要交付的结果，principle用初学者听得懂的话解释为什么，first和next各写一个有先后关系的具体操作，verify写独立验算方法，exception写不能直接套用的边界，probe换一个条件追问。保留符号，资料缺失就说明，不能虚构原卷、成绩或参数。每项限80字。各Ref填对应步骤的原文编号，不可沿用无关编号，找不到填空字符串。优先逐字摘录关键动作。",
     JSON.stringify(lines.map((原文, 编号) => ({ 编号, 原文 }))),
     schema,
     900,
   );
+  if (result?.verify === "")
+    result.verify = "材料未提供可复核的验算方法，请先取得解析。";
   if (result?.exception === "")
     result.exception = "模型未给出适用边界，条件改变时请先核对前提。";
   if (
@@ -63,7 +70,7 @@ export async function inferMethod(text, blocked) {
   card.cue = lines[Number(cue)];
   if (card.first === card.next || card.verify === card.next)
     throw Error("步骤重复，需重新归纳");
-  return guardRelations(card, text);
+  return traceMethod(guardRelations(card, text), text, result);
 }
 // A paraphrase may swap the two ends of a directed relationship.
 // Withhold the unsupported step rather than guessing entity aliases.
@@ -107,6 +114,11 @@ export function guardRelations(card, text = "") {
       s.startsWith("关系方向待核对"),
     )
   ) {
+    if (!/调用|依赖于|属于|大于|小于|包含|决定了|导致|推导出/.test(card.cue)) {
+      result.verify = "材料没有明确给出该方向，请先找出直接依据。";
+      result.exception = "不能从概念共现推断方向或因果。";
+      return result;
+    }
     result.family = "关系方向辨析";
     result.goal = "从原句还原有向关系，标明起点、动作和终点。";
     result.verify =
@@ -116,4 +128,50 @@ export function guardRelations(card, text = "") {
   if (!text.includes(result.exception))
     result.exception = "无逐字边界依据，请先检查题设前提是否改变。";
   return result;
+}
+export function traceMethod(card, text, refs = {}) {
+  const lines = passages(text);
+  const trace = {};
+  for (const name of ["given", "principle", "first", "next", "verify"]) {
+    const claim = card[name].replace(/[。！]$/u, "");
+    const grams = [
+      ...new Set(
+        Array.from(claim.matchAll(/(?=([\p{L}\d]{2}))/gu), (m) => m[1]),
+      ),
+    ];
+    const ref = String(refs[name + "Ref"] ?? "").split(/[,，、\s]+/);
+    const hits = lines
+      .map((quote, i) => {
+        const exact = claim.length >= 5 && quote === claim;
+        const common = grams.filter((g) => quote.includes(g)).length;
+        return {
+          quote,
+          i,
+          exact,
+          common,
+          rank: exact ? 10000 : common + (ref.includes(String(i)) ? 0.5 : 0),
+        };
+      })
+      .sort((a, b) => b.rank - a.rank);
+    const best = hits[0];
+    if (
+      !best ||
+      (!best.exact &&
+        (best.common < 2 ||
+          best.common < grams.length * 0.25 ||
+          /材料未提供可复核|关系方向待核对|只有题干|在原句中圈出|逐条回看|按要求列出/.test(
+            claim,
+          )))
+    ) {
+      trace[name] = { status: "无充分依据，待复核" };
+      continue;
+    }
+    trace[name] = {
+      status: best.exact ? "原句摘录" : "相关线索，未证实",
+      quote: best.quote,
+      offset: text.indexOf(best.quote),
+      line: best.i + 1,
+    };
+  }
+  return { ...card, trace };
 }

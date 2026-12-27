@@ -1,5 +1,5 @@
-import { compound, gradeParts } from "./compound.js";
-import { inferMethod } from "./induction.js";
+import { extractTask, compound, gradeParts } from "./compound.js";
+import { inferMethod, traceMethod } from "./induction.js";
 import { verifiedTask, evaluate } from "./verify-task.js";
 import { revision } from "./topics.js";
 import { isolation } from "./papers.js";
@@ -33,7 +33,18 @@ export function tutorView(c, blocked) {
           },
     );
     const book = unit.book?.derived ? anchorText(p.text, unit.book) : unit.book;
-    result.push({ id: p.id, ...unit, book, exercises });
+    const methodCard =
+      unit.methodCard && !unit.methodCard.trace
+        ? traceMethod(unit.methodCard, p.text.slice(0, 1600))
+        : unit.methodCard;
+    result.push({
+      id: p.id,
+      ...unit,
+      methodCard,
+      guide: recommend(unit.exercises),
+      book,
+      exercises,
+    });
   }
   return result;
 }
@@ -102,14 +113,27 @@ export async function teach(c, b) {
   } else if (b.action === "explain") {
     if (blocked(JSON.stringify(unit)))
       throw Error("旧讲解含隔离内容，请重新选段");
-    output = await explain(text, b.mode, b.doubt, {
-      prior: unit.replies.at(-1)?.check,
-      method: unit.methodCard?.principle,
-    });
+    const guide = recommend(unit.exercises);
+    output = await explain(
+      text,
+      b.mode === "adaptive" ? guide.mode : b.mode,
+      b.doubt,
+      {
+        focus: b.mode === "adaptive" ? guide.reason : undefined,
+        prior: unit.replies.at(-1)?.check,
+        method:
+          unit.methodCard?.trace?.principle?.status === "原句摘录"
+            ? unit.methodCard.principle
+            : undefined,
+      },
+    );
     unit.replies = unit.replies.slice(-2).concat(output);
-  } else if (b.action === "compound") {
+  } else if (b.action === "compound" || b.action === "extractTask") {
     if (last && !last.submission) throw Error("请先提交当前变式");
-    output = compound(text, unit.exercises);
+    output = (b.action === "extractTask" ? extractTask : compound)(
+      text,
+      unit.exercises,
+    );
     if (!output) throw Error("没有新的多步算式或足够的原文词组");
     unit.exercises.push(output);
   } else if (b.action === "verifiedTask") {
@@ -139,4 +163,31 @@ export async function teach(c, b) {
   } else throw Error("未知教学操作");
   if (output) checkOutput(output, blocked);
   all[id] = unit;
+}
+export function recommend(exercises) {
+  const done = exercises.filter((q) => q.submission);
+  const last = done.at(-1);
+  if (!last)
+    return { mode: "simple", reason: "还没有作答，先用类比解释基础概念。" };
+  if (last.submission.match)
+    return {
+      mode: "contrast",
+      reason:
+        "本次自测吻合，换条件给一个反例，再提出迁移问题，不预设已经掌握。",
+    };
+  const parts = last.submission.parts;
+  const index = parts?.findIndex((x) => !x.match) ?? -1;
+  const focus =
+    index >= 0
+      ? "第" + (index + 1) + "项（" + parts[index].label + "）未吻合。"
+      : "自测未吻合。";
+  if (done.at(-2)?.submission.match === false || index <= 0)
+    return {
+      mode: "prerequisite",
+      reason: focus + "先补前置概念，用更小的例子重讲。",
+    };
+  return {
+    mode: "deep",
+    reason: focus + "从前一项过渡到这里，解释依据和检查方法。",
+  };
 }
