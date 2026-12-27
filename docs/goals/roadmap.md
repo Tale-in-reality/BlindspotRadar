@@ -238,7 +238,7 @@ node tests/extension15.js
 
 ### Goal 2.8｜最小前置补课和跳过说明
 
-当前：LL(1) 缺 FIRST/FOLLOW 计算资料时延期，明确排除且有可信课件时附 5 分钟理解补课，不单独计考点。继续补多级依赖、短测失败回流与跳过证据，不能将此样例视作通用方案。
+LL(1) 缺 FIRST/FOLLOW 计算资料时延期，明确排除且有可信课件时附 5 分钟理解补课，不单独计考点。讲义内可做两道短测，答错展开规则与原文入口，换题不计成绩。已独立通过时按待复测或已复测说明跳过原因。继续验证跳过分支、多级共享依赖与预算不足，暂未覆盖其他方法的短测。
 
 **文件**：`src/dependencies.js`、`src/learn.js`、`public/analysis.js`；新增 `src/prerequisites.js`、`tests/prerequisites.test.js`。
 

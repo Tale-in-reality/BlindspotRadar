@@ -173,6 +173,14 @@ try {
   await llrow.locator("button").first().click();
   await see("例题拆解");
   await see("λ · 释义有差异");
+  const pre = p.locator("#precheck");
+  await pre.getByText("{a, ε}", {exact:true}).click();
+  await pre.locator(".reminder[open] summary[data-source]").waitFor();
+  assert.match(await pre.innerText(), /先补习再换题/);
+  await pre.getByText("换一道短测").click();
+  await pre.getByText("d 列", {exact:true}).click();
+  assert.match(await pre.innerText(), /可以继续看填表示例/);
+  assert.equal((await read()).history.length, data.history.length);
   const defs=p.locator(".notation details").first();
   assert.match(await defs.innerText(),/λ 表示空串[\s\S]*λ 表示到达率/);
   assert.match(await defs.locator("a").first().getAttribute("href"),/\/library\?id=.*&part=0/);
@@ -183,6 +191,7 @@ try {
   await see("填写预测分析表");
   const compact = await read();
   assert(compact.practicing);
+  assert.equal(await p.locator("#precheck").count(), 0);
   assert.doesNotMatch(
     JSON.stringify(compact),
     /answers|example|steps|correct|PAPER_CANARY|ANSWER_CANARY|到达率|reading|originals/,

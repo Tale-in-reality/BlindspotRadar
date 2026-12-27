@@ -219,6 +219,38 @@ ${g.cards.map((k) => `<div class="part"><div class="row"><div><em>#${k.id + 1} �
     )
     .join("")}`;
 }
+// Only the current lesson gets this self-check. Reopening recomputes the
+// evidence from the current scope, without creating a practice attempt.
+function prerequisitePanel(lesson) {
+  if (lesson.method !== "ll") return "";
+  const target = c.topics.find(t => t.method === "ll" && t.refs.some(r => r.id === c.active));
+  if (!target) return "";
+  const base = c.topics.find(t => t.method === "first" && target.needed.includes(t.id));
+  if (!base && !target.bridge)
+    return target.blockReason ? `<aside class="tip">${h(target.blockReason)}</aside>` : "";
+  const page = c.pages[base?.page ?? target.bridge.page];
+  if (!page || page.unverified) return "";
+  const reason = base?.state === "已复测" ? "独立答对后已通过间隔复测，可跳过本次补课。"
+    : base?.state === "待复测" ? "已独立答对，可暂跳本次补课，仍需间隔复测。" : "";
+  if (reason) return `<aside class="tip">FIRST / FOLLOW · ${reason}${ref(page)}</aside>`;
+  return `<section class="box" id="precheck"><small>填表前先试一题 · 不计入独立成绩</small>
+    <p>${target.bridge ? "仅为理解，不计考点。短测包含在 5 分钟补课内。" : "先判断候选式能否推出空串，再选填表的列。"}</p>
+    <div class="part">${preQuestion(0)}</div>
+    <details class="reminder"><summary>补习 FIRST / FOLLOW</summary>
+      <p>${h(target.bridge?.text || "从左往右找可能的首终结符。遇到可空符号要继续向后看。只有整个候选式可空，才把左部 FOLLOW 中的符号也作为填表列。")}</p>
+      ${ref(page)}</details></section>`;
+}
+const preChecks = [
+  {prompt:"A → a | ε，b 是终结符。FIRST(A b) 是什么？", choices:["{a, ε}", "{a, b}"], answer:1,
+    why:"A 可消失，后面的 b 就能打头。b 不能消失，所以整个串不可空。"},
+  {prompt:"A → c | ε，FOLLOW(A) = {d}。A → ε 填入哪一列？", choices:["d 列", "ε 列"], answer:0,
+    why:"ε 不占输入列。这个候选式可空，要看 FOLLOW(A)，因此选 d 列。"},
+];
+function preQuestion(i) {
+  const item = preChecks[i];
+  return `<b>${h(item.prompt)}</b><div class="row">${item.choices.map((v,j) =>
+    btn(v,"preAnswer",i+":"+j,"ghost")).join("")}</div><p role="status"></p>`;
+}
 function checkpoint(path) {
   if (!path) return "";
   return `<article><small>跟做自检 · 可反复试，不计入独立成绩</small>
@@ -289,7 +321,7 @@ function learn() {
   if (l.stage === "lesson") {
     const ex = l.example;
     const f = l.foundation;
-    const foundation = notationView(l.reading) + (f ? `<section class="box"><small>零基础起步 · 本地讲解</small><p>${h(f.plain)}</p>
+    const foundation = prerequisitePanel(l) + notationView(l.reading) + (f ? `<section class="box"><small>零基础起步 · 本地讲解</small><p>${h(f.plain)}</p>
       ${l.path?`<p>为什么先学：${h(l.path.need)}</p>
       <details><summary>换个讲法 · 类比与推导</summary><p>${h(l.path.contrast)}</p><p>${h(l.path.deep)}</p><b>不能照搬的情况</b><p>${h(l.path.boundary)}</p></details>
       ${l.path.notation.map(n=>'<p class="tip">'+h(n)+'</p>').join("")}`:""}
@@ -435,6 +467,20 @@ document.onclick = (e) => {
     id = Number(b.dataset.id);
   run(
     async () => {
+      if (a === "preRetry") {
+        b.closest(".part").innerHTML = preQuestion(id);
+        return;
+      }
+      if (a === "preAnswer") {
+        const [i,j] = b.dataset.id.split(":").map(Number);
+        const item = preChecks[i], ok = item.answer === j;
+        const part = b.closest(".part");
+        part.querySelector('[role="status"]').textContent =
+          (ok ? "这一步正确，可以继续看填表示例。" : "先补习再换题。") + item.why;
+        part.querySelector(".row").innerHTML = btn("换一道短测","preRetry",(i+1)%preChecks.length,"ghost");
+        if (!ok) $("#precheck .reminder").open = true;
+        return;
+      }
       if (a === "checkpoint") {
         const [i,j] = b.dataset.id.split(":").map(Number);
         const item=c.lesson.path.checks[i];
