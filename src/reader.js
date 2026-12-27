@@ -201,7 +201,9 @@ export function syllabus(c, blocked) {
     if (!text || matches(p.text).length) continue;
     const role = roleOf(files.get(p.file)),
       topic = topicInfo(c, p);
-    const heading = text.trim().match(/^\d+\.\d+\s*([^\n]{2,30})/);
+    const heading = text
+      .slice(0, 160)
+      .match(/^[ \t]*\d+(?:\.\d+){1,2}[ \t]*([\p{L}][^\n]{1,29})$/mu);
     if (heading && !topic.method && !labelOf(c, p))
       topic.name = heading[1].trim();
     if (topic.name.includes("简答题"))
@@ -232,6 +234,7 @@ export function syllabus(c, blocked) {
           ? 0
           : 1;
     items.push({
+      subheading: Boolean(heading && /\d+\.\d+\.\d+/.test(heading[0])),
       canVerify: Boolean(
         verifiedTask(text, c.tutorials?.[revision(p)]?.exercises),
       ),
@@ -242,18 +245,40 @@ export function syllabus(c, blocked) {
       excerpt: body.slice(0, 180),
     });
   }
-  const chapters = [];
+  const chapters = [],
+    definitions = [];
   for (const [ch, parts] of [...Map.groupBy(items, (x) => x.ch)].sort(
     ([a], [b]) => (a ?? Infinity) - (b ?? Infinity),
   )) {
     // Retain lecture order: a later definition may depend on an earlier example.
-    parts.sort((a, b) => Number(a.rank === 3) - Number(b.rank === 3));
+    // Do not tear numbered lab instructions away from their explanations.
+    if (!parts.some((r) => r.subheading))
+      parts.sort((a, b) => Number(a.rank === 3) - Number(b.rank === 3));
     const sections = [];
-    for (let i = 0; i < parts.length; i += 8) {
-      const rows = parts.slice(i, i + 8),
+    for (let i = 0; i < parts.length;) {
+      const stop = parts.slice(i + 1, i + 8).findIndex((r) => r.subheading);
+      const rows = parts.slice(i, i + (stop < 0 ? 8 : stop + 1)),
         prev = parts[i - 1];
+      const earlier = sections.at(-1) ?? chapters.at(-1)?.sections.at(-1);
+      const recap = earlier?.rows.filter((r) => r.rank !== 3).slice(0, 2) ?? [];
+      const body = rows.map((r) => c.pages[r.id].text).join("\n");
+      const background = [];
+      const known = new Set();
+      for (const def of definitions) {
+        if (known.has(def.term) || !body.includes(def.term)) continue;
+        known.add(def.term);
+        background.push(def);
+        if (background.length >= 4) break;
+      }
       const key = hash(
-        "reader1",
+        ...(earlier
+          ? [
+              "reader2",
+              earlier.rows.at(-1).title,
+              recap.map((r) => revision(c.pages[r.id])),
+              background.map((d) => [d.term, revision(c.pages[d.id])]),
+            ]
+          : ["reader1"]),
         prev && [revision(c.pages[prev.id]), prev.title],
         rows.map((r) => [revision(c.pages[r.id]), r.rank, r.title]),
       );
@@ -261,9 +286,32 @@ export function syllabus(c, blocked) {
       sections.push({
         key,
         rows,
-        bridge: prev?.title,
+        bridge: prev?.title || earlier?.rows.at(-1)?.title,
+        recap: recap.map((r) => ({
+          id: r.id,
+          title: r.title,
+          excerpt: r.excerpt.slice(0, 100),
+        })),
+        background,
         lesson: groundedLesson(c, rows, lesson, blocked),
       });
+      for (const row of rows) {
+        if (row.rank === 3) continue;
+        for (const line of c.pages[row.id].text.split(/[。；\n]/u)) {
+          const m = line
+            .trim()
+            .match(
+              /^([\p{L}][\p{L}\d]{1,15})(?:是指|指的是|是由|是将|称为|定义为|简称为|表示|是一个|是一种)(.{5,})/u,
+            );
+          if (m && definitions.length < 1200)
+            definitions.unshift({
+              term: m[1],
+              id: row.id,
+              quote: line.trim().slice(0, 140),
+            });
+        }
+      }
+      i += rows.length;
     }
     chapters.push({ name: ch ? "第 " + ch + " 章" : "未标章号", sections });
   }
@@ -284,13 +332,15 @@ export async function writeSection(c, key, blocked) {
   };
   const input = {
     上节末主题: section.bridge,
+    上节原文: section.recap.map((r) => r.excerpt),
+    已出现的术语: section.background.map((d) => d.quote),
     本节: section.rows.map((r) => ({
       主题: r.title,
       正文: c.pages[r.id].text.slice(0, 350),
     })),
   };
   const result = await ask(
-    "把本节全部材料串成连贯速成教材，面向没听过课的人，不按页罗列。goal写要解决的实际问题，basics从零解释前置概念和符号，未提供上节时不得假设学过任何内容，steps从原因到操作逐步讲解，example用简单新例演示，不解作业原题，pitfall给反例与适用边界，recall给一道闭卷复述问题。若只有题干，明确缺少依据，不能编造老师答案。每项最多150字。",
+    "把本节全部材料串成连贯速成教材，面向没听过课的人，不按页罗列。goal写要解决的实际问题，basics先用一句话衔接上节与本节，若无依赖就说明新起点，不得编造关系。再从零解释首次出现的术语、符号，保留老师记号，未提供上节时不得假设学过任何内容，steps从原因到操作逐步讲解，example用简单新例演示，不解作业原题，pitfall给反例与适用边界，recall给一道闭卷复述问题。若只有题干，明确缺少依据，不能编造老师答案。每项最多150字。",
     JSON.stringify(input),
     schema,
     1200,

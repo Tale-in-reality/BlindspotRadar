@@ -1,3 +1,5 @@
+import { compound, gradeParts } from "./compound.js";
+import { inferMethod } from "./induction.js";
 import { verifiedTask, evaluate } from "./verify-task.js";
 import { revision } from "./topics.js";
 import { isolation } from "./papers.js";
@@ -27,6 +29,7 @@ export function tutorView(c, blocked) {
             kind: q.kind,
             question: q.question,
             warning: q.warning,
+            ...(q.fields ? { fields: q.fields } : {}),
           },
     );
     const book = unit.book?.derived ? anchorText(p.text, unit.book) : unit.book;
@@ -92,11 +95,23 @@ export async function teach(c, b) {
   const unit = structuredClone(all[id] || { replies: [], exercises: [] });
   const last = unit.exercises.at(-1);
   let output;
-  if (b.action === "textbook") {
+  if (b.action === "inferMethod") {
+    output = unit.methodCard = await inferMethod(text, blocked);
+  } else if (b.action === "textbook") {
     output = unit.book = await textbook(text);
   } else if (b.action === "explain") {
-    output = await explain(text, b.mode, b.doubt);
+    if (blocked(JSON.stringify(unit)))
+      throw Error("旧讲解含隔离内容，请重新选段");
+    output = await explain(text, b.mode, b.doubt, {
+      prior: unit.replies.at(-1)?.check,
+      method: unit.methodCard?.principle,
+    });
     unit.replies = unit.replies.slice(-2).concat(output);
+  } else if (b.action === "compound") {
+    if (last && !last.submission) throw Error("请先提交当前变式");
+    output = compound(text, unit.exercises);
+    if (!output) throw Error("没有新的多步算式或足够的原文词组");
+    unit.exercises.push(output);
   } else if (b.action === "verifiedTask") {
     if (last && !last.submission) throw Error("请先提交当前变式");
     output = verifiedTask(text, unit.exercises);
@@ -111,12 +126,16 @@ export async function teach(c, b) {
       !last ||
       last.key !== b.key ||
       last.submission ||
-      typeof b.answer !== "string" ||
-      !b.answer.trim() ||
-      b.answer.length > 120
+      (last.kind !== "compound" &&
+        (typeof b.answer !== "string" ||
+          !b.answer.trim() ||
+          b.answer.length > 120))
     )
       throw Error("题目已变化或已提交，请核对当前作答");
-    last.submission = evaluate(last, b.answer);
+    last.submission =
+      last.kind === "compound"
+        ? gradeParts(last, b.answers)
+        : evaluate(last, b.answer);
   } else throw Error("未知教学操作");
   if (output) checkOutput(output, blocked);
   all[id] = unit;
