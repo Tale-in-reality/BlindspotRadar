@@ -75,14 +75,14 @@ function paperView() {
   ${c.papers
     .map(
       (
-        paper,
-      ) => `<article><h3>${h(paper.name)} · ${paper.year || "年份待核对"}</h3>
+        paper,pi,
+      ) => `<article><h3>卷 ${pi+1} · ${h(paper.name)} · ${paper.year || "年份待核对"}</h3>
     <em>已识别 ${paper.knownPoints} 分 · ${paper.unknownPoints} 题分值未知</em>
     ${paper.questions
       .map(
         (
-          q,
-        ) => `<details class="paper-question"><summary>${h(q.section || "")} ${q.number ? "第 " + h(q.number) + " 题" : "题号待核对"} · ${h(q.type || "题型待核对")} · ${q.points === null ? "分值待核对" : q.points + " 分"}</summary>
+          q,qi,
+        ) => `<details class="paper-question"><summary data-paper="${pi}:${qi}">${h(q.section || "")} ${q.number ? "第 " + h(q.number) + " 题" : "题号待核对"} · ${h(q.type || "题型待核对")} · ${q.points === null ? "分值待核对" : q.points + " 分"}</summary>
     <p>${h(q.stem)}</p>${q.children.map((s) => "<p>（" + h(s.number) + "）" + h(s.stem) + (s.points === null ? "" : " · " + s.points + " 分") + "</p>").join("")}
     ${practiceLinks(q)}
     ${q.refs.map((r) => ref(c.pages[r.page])).join("")}</details>`,
@@ -123,6 +123,13 @@ function mapView() {
       ${t.missing ? '<p class="warn">' + h(t.blockReason || "一个前置已离开当前范围，请重新设置。") + '</p>' : ""}
       ${bridgeNote(t)}
       <details><summary>核对 ${t.refs.length} 处来源与分级</summary>
+        ${t.originals?.length ? `<div class="part originals"><small>同方法原题 · 展开后记录查看</small>
+          ${t.originals.map(x=>{
+            const q=c.papers[x.paperIndex].questions[x.questionIndex];
+            return `<details><summary data-paper="${x.paperIndex}:${x.questionIndex}">${h(x.label)}</summary>
+              <p>${h(q.stem)}</p>${q.children.map(child=>"<p>（"+h(child.number)+"）"+h(child.stem)+"</p>").join("")}
+              ${q.refs.map(r=>ref(c.pages[r.page])).join("")}</details>`;
+          }).join("")}</div>` : ""}
         ${t.adjustments.map((x) => `<p><em>${when(x.at)} · 第 ${x.version} 版自动 ${h(x.auto)} · 人工调整 ${h(x.from || "自动")} → ${h(x.to || "自动")}</em></p>`).join("")}
         <div class="row"><label>调整优先级 <select data-rank="${t.id}"><option value="">自动 · ${t.auto}</option>${[..."SABC"].map((a) => `<option ${a === t.rank && t.reason.startsWith("手动") ? "selected" : ""}>${a}</option>`).join("")}</select></label></div>
         <form class="row prereq" data-topic-id="${t.id}"><label>必要前置编号 · ${t.manual ? "手动" : "自动建议"}<input name="required" value="${t.needed.map((k) => numbers.get(k)).join(",")}" placeholder="多个用逗号分隔，留空移除"></label><button class="ghost">更新前置</button></form>

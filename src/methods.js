@@ -87,8 +87,9 @@ export const methods = {
 export function detect(text) {
   const t = text.normalize("NFKC");
   if (unsupported(t)) return null;
-  if (/(?:spooling|假脱机)/i.test(t) && /打印/.test(t) &&
-      !/抢占|优先级|多台|不考|不涉及|除外/.test(t)) return "spool";
+  if (/打印/.test(t) && !/不考|不涉及|除外/.test(t) &&
+      (/(?:spooling|假脱机)/i.test(t) ||
+       /(?:单台|一台|1台|单个)/.test(t) && /先来先服务|先到先服务|FCFS|FIFO/i.test(t) && /等待|排队|完成/.test(t))) return "spool";
   if (/cache|高速缓[冲存]/i.test(t)) {
     if (/平均(?:访存|访问|存取)时间|\bAMAT\b/i.test(t)) return "cacheTime";
     if (/命中率|缺失率|失效率/.test(t)) return "cacheHit";
@@ -98,7 +99,7 @@ export function detect(text) {
     return null;
   }
   if (/入栈|出栈|后进先出|先进后出/.test(t) && t.includes("栈")) return "stack";
-  if (/LL\s*\(\s*1\s*\)|预测分析表/i.test(t)) return "ll";
+  if (/LL\s*\(\s*1\s*\)|预测(?:语法)?分析表/i.test(t)) return "ll";
   if (
     /FIRST/i.test(t) &&
     !/FOLLOW|计算|求出|求解|求\s*FIRST/i.test(t) &&
@@ -110,7 +111,7 @@ export function detect(text) {
     /文法|产生式|空串|符号|集|求解|求|计算/.test(t)
   )
     return "first";
-  if (/NFA|非确定.{0,3}自动机/i.test(t) && /DFA|确定化|子集构造/i.test(t))
+  if (/NFA|非确定.{0,3}自动机|不确定.{0,3}自动机/i.test(t) && /DFA|确定化|子集构造|化为确定|转(?:换)?为确定/i.test(t))
     return "nfa";
   if (/串联/.test(t) && /电阻|电流|电压|Ω/.test(t) && !/并联|交流/.test(t))
     return "series";
@@ -119,6 +120,10 @@ export function detect(text) {
   return null;
 }
 export function unsupported(t) {
+  if (/条件不足|缺少条件|无法确定|信息不足|资料不全/.test(t)) return true;
+  if (/打印/.test(t) && /抢占|优先级|并行打印|轮转|(?:多|两|[二三四五六七八九十]|[2-9]|\d{2,})\s*台/.test(t)) return true;
+  if (/(?:不考|不涉及|不讨论|排除).{0,8}(?:NFA|确定化|FIRST|FOLLOW|假脱机|SPOOLING)|(?:NFA|FIRST|FOLLOW|确定化).{0,4}(?:不考|除外)/i.test(t)) return true;
+  if (/(?:只需|只求|仅需|只考).{0,6}(?:最小化|消除左递归)|(?:DFA|确定有限自动机).{0,6}(?:转为|转换为|改为|转成|转|→)\s*(?:NFA|非确定)/i.test(t)) return true;
   if (
     /(?:不(?:讨论|考|是|采用|涉及|讲)|排除|忽略).{0,8}(?:直接映|cache|LL\s*\(1\)|预测分析表)|(?:直接映[射像]|LL\s*\(1\)|预测分析表).{0,4}(?:除外|不考)/i.test(
       t,

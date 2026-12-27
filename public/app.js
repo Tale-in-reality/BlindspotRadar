@@ -234,6 +234,20 @@ function diagnosisPanel(r) {
     ${btn("更新错因","diagnosis","","ghost")}
     <p>${d.corrected?"已更正为 "+h(d.corrected)+"。":""}下一步：${h(d.advice)}</p></aside>`;
 }
+function notationView(notes) {
+  if (!notes?.length) return "";
+  return `<section class="part notation"><small>课程原文 · 本章术语和符号</small>
+    <p>课件释义排在前面。不同资料的用法请分别核对，作答时按题干约定。</p>
+    ${notes.map(n=>`<details ${n.conflict || n.direct ? "open" : ""}>
+      <summary>${h(n.term)} · ${n.conflict ? "释义有差异，请核对" : h(n.refs[0].meaning)}</summary>
+      ${n.refs.map(r=>{
+        const p=c.pages[r.id];
+        return `<p>「${h(r.quote)}」${r.local && r.local!==n.term ? "　同一含义在本地文法练习中记作 "+h(r.local) : ""}<br>
+        <a href="/library?id=${c.id}&file=${p.file}&part=${r.part}">${h(r.role)} · ${h(p.name)} · ${h(r.loc)} ↗</a></p>`;
+      }).join("")}
+      ${n.total>n.refs.length ? "<em>共 "+n.total+" 处，列出前 10 处。</em>" : ""}
+    </details>`).join("")}</section>`;
+}
 function learn() {
   const l = c.lesson,
     p = c.pages?.[c.active],
@@ -242,12 +256,12 @@ function learn() {
   if (l.stage === "lesson") {
     const ex = l.example;
     const f = l.foundation;
-    const foundation = f ? `<section class="box"><small>零基础起步 · 本地讲解</small><p>${h(f.plain)}</p>
+    const foundation = notationView(l.reading) + (f ? `<section class="box"><small>零基础起步 · 本地讲解</small><p>${h(f.plain)}</p>
       ${l.path?`<p>为什么先学：${h(l.path.need)}</p>
       <details><summary>换个讲法 · 类比与推导</summary><p>${h(l.path.contrast)}</p><p>${h(l.path.deep)}</p><b>不能照搬的情况</b><p>${h(l.path.boundary)}</p></details>
       ${l.path.notation.map(n=>'<p class="tip">'+h(n)+'</p>').join("")}`:""}
       <details><summary>读懂符号和术语</summary><p>${h(f.terms)}</p></details>
-      <details><summary>什么时候用，第一步做什么</summary><p>${h(f.use)}</p><p>${h(f.inputs)}</p><ol>${f.steps.map(s=>"<li>"+h(s)+"</li>").join("")}</ol><p>自查：${h(f.check)}</p></details></section>` : "";
+      <details><summary>什么时候用，第一步做什么</summary><p>${h(f.use)}</p><p>${h(f.inputs)}</p><ol>${f.steps.map(s=>"<li>"+h(s)+"</li>").join("")}</ol><p>自查：${h(f.check)}</p></details></section>` : "");
     content = `${foundation}${l.remedy ? `<aside class="tip"><strong>补习错步 · ${h(l.remedy.field)}</strong>${l.remedy.alternate?`<p><b>换一种方法：</b>${h(l.remedy.alternate)}</p>`:""}<p>${h(l.remedy.advice)}</p><p>${h(l.remedy.rule)}</p><p>${h(l.remedy.check)}</p><em>原答案已保留。此次重做单独记录，下一道新题再验证。</em></aside>` : ""}${l.explanation ? `<aside class="ai-note"><small>AI 补充讲解 · 请对照原文</small><h3>${h(l.explanation.title)}</h3><p>${h(l.explanation.intro)}</p><ul>${l.explanation.points.map((t) => "<li>" + h(t) + "</li>").join("")}</ul></aside>` : ""}<small>${l.method==="recall"?"原文提炼":"本地补充讲义 · 与课程出处分列"}</small><p class="intro">${h(l.intro)}</p><ol>${l.points.map((s) => `<li>${h(s)}</li>`).join("")}</ol>${ref(p)}
  ${
    ex
@@ -357,6 +371,14 @@ async function upload(data) {
   show("scope");
 }
 document.onclick = (e) => {
+  const original=e.target.closest("summary[data-paper]");
+  if(original && !original.parentElement.open){
+    e.preventDefault();
+    const [paper,question]=original.dataset.paper.split(":").map(Number);
+    if(!busy) background({action:"paperSource",paper,question}).then(
+      ()=>original.parentElement.open=true,()=>{});
+    return;
+  }
   const source = e.target.closest("summary[data-source],summary[data-hint]");
   if (source && !source.parentElement.open) {
     e.preventDefault();

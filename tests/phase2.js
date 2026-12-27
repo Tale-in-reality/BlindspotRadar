@@ -40,11 +40,11 @@ const file = (name, text) => ({
   mimeType: "text/plain",
   buffer: Buffer.from(text),
 });
-const text = "第2章 重点：LL(1) 预测分析表。根据 FIRST 和 FOLLOW 选择产生式。";
+const text = "第2章 重点：LL(1) 预测分析表。根据 FIRST 和 FOLLOW 选择产生式。λ 表示空串，输入结束符记为 $。";
 const docs = [
   file("配套课件.txt", text),
   file("作业.txt", "第2章 构造 LL(1) 预测分析表。文法为 S → A b, A → a | ε。"),
-  file("教材.txt", "第2章 LL(1) 分析表的每一列对应输入符号。"),
+  file("教材.txt", "第2章 LL(1) 分析表的每一列对应输入符号。λ 表示到达率。"),
   file("真题甲.txt", "第2章 根据给定文法构造 LL(1) 预测分析表。"),
   file(
     "补充讲义.txt",
@@ -121,6 +121,10 @@ try {
   await see("共 1 个考点");
   await p.locator(".topic:visible summary").first().click();
   assert.equal(await p.locator(".topic:visible .source").count(), 4);
+  const original=p.locator(".topic:visible .originals");
+  await original.locator("[data-paper]").click();
+  await original.getByText("根据给定文法构造",{exact:false}).first().waitFor();
+  assert.match(await original.innerText(),/卷 1 · 题号待核对/);
   await p.selectOption(".topic:visible [data-rank]", "B");
   await p.waitForFunction(() =>
     document.body.textContent.includes("人工调整 自动 → B"),
@@ -168,6 +172,10 @@ try {
   const llrow = p.locator(".task").filter({ hasText: "LL(1)" });
   await llrow.locator("button").first().click();
   await see("例题拆解");
+  await see("λ · 释义有差异");
+  const defs=p.locator(".notation details").first();
+  assert.match(await defs.innerText(),/λ 表示空串[\s\S]*λ 表示到达率/);
+  assert.match(await defs.locator("a").first().getAttribute("href"),/\/library\?id=.*&part=0/);
   const opened = (await read()).topics.find((t) => t.method === "ll");
   assert.equal(opened.state, "已接触");
   assert.equal(opened.passed, 0);
@@ -177,7 +185,7 @@ try {
   assert(compact.practicing);
   assert.doesNotMatch(
     JSON.stringify(compact),
-    /answers|example|steps|correct|PAPER_CANARY|ANSWER_CANARY/,
+    /answers|example|steps|correct|PAPER_CANARY|ANSWER_CANARY|到达率|reading|originals/,
   );
   await p.locator("[name=answers]").first().fill("cA");
   await click("看不懂题 · 第一步");
@@ -665,6 +673,21 @@ try {
   );
   assert.equal(restored.history.length, legacy.history.length);
   console.log("PASS 模拟旧课升级、隔离未核对页、草稿与历史保留、校对恢复");
+  await stop();
+  const oldDb = new DatabaseSync(dir+"/study.sqlite");
+  const v5=JSON.parse(oldDb.prepare("SELECT content FROM courses WHERE id=?").get(before.id).content);
+  v5.studySchema=5;
+  const staleMethod=v5.pages.find(p=>p.file===pendingPage.file);
+  v5.active=staleMethod.id;
+  v5.lessons[staleMethod.id]={...local({text:"单台打印机 SPOOLing"}),stage:"lesson",index:0};
+  oldDb.prepare("UPDATE courses SET content=? WHERE id=?").run(JSON.stringify(v5),before.id);
+  oldDb.close();
+  await start();
+  const v6=await (await fetch(base+"/api/course?id="+before.id)).json();
+  assert.equal(v6.active,null);
+  assert.equal(v6.lesson,null);
+  assert.deepEqual(v6.pages.map(x=>x.text),v5.pages.map(x=>x.text));
+  assert.equal(v6.history.length,v5.history.length);
   await p.setViewportSize({ width: 390, height: 844 });
   await fits();
   console.log(

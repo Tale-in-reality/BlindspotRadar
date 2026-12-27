@@ -1,4 +1,5 @@
 import { pathway, reviseDiagnosis } from "./pathway.js";
+import { readingNotes } from "./reading.js";
 import { pageLinks } from "./word-links.js";
 import { exportEvidence, previewEvidence, applyEvidence, undoEvidence, rename } from "./exchange.js";
 import { questionRecord } from "./assignment.js";
@@ -29,7 +30,7 @@ import {
   overrideRank,
 } from "./topics.js";
 import { matches } from "./questions.js";
-import { paperEvidence, isolation } from "./papers.js";
+import { paperEvidence, isolation, methodSources } from "./papers.js";
 import { homework, linkAnswer } from "./homework.js";
 import { labs } from "./labs.js";
 import { importReport, editChapterRange } from "./scope.js";
@@ -71,10 +72,19 @@ function read(id) {
         "null",
     ),
   );
-  if (course && course.studySchema < 5) {
-    rebuild(course);
+  if (course && course.studySchema < 6) {
+    if (course.studySchema < 5) rebuild(course);
+    else {
+      // Recheck cached methods without reparsing or renumbering existing pages.
+      for (const [id,l] of Object.entries(course.lessons)) {
+        const p=course.pages[id];
+        if (p && (l.method || "recall") === (topicInfo(course,p).method || "recall")) continue;
+        delete course.lessons[id];
+        if (course.active===Number(id)) course.active=null;
+      }
+    }
     refreshPlan(course);
-    course.studySchema = 5;
+    course.studySchema = 6;
   }
   return course;
 }
@@ -142,6 +152,8 @@ function view(c, library = false, calculated, browse = false) {
   );
   const blocked = isolation(c.files);
   const topics = library ? [] : (calculated ?? analyze(c));
+  const papers = library ? undefined : paperEvidence(c);
+  const originals = methodSources(papers || []);
   const visibleClips = c.clips?.filter(x => !hidden.has(x.file) && !blocked(JSON.stringify(x)));
   const validRefs = new Set(c.pages.filter((p) => p.on).map(revision));
   return {
@@ -159,12 +171,15 @@ function view(c, library = false, calculated, browse = false) {
       hidePreview: matches(p.text.slice(0, 90)).length > 0,
     })),
     overview: c.overview,
-    papers: library ? undefined : paperEvidence(c),
+    papers,
     canUndoLabels: Boolean(c.labelUndo?.length),
     priority: priorityRules(c),
     homework: library ? homework(c) : undefined,
     labs: library ? labs(c) : undefined,
-    topics,
+    topics:topics.map(t=>{
+      const pages=new Set(t.refs.map(r=>r.id));
+      return {...t,originals:originals.get(t.method)?.filter(x=>x.pages.some(id=>pages.has(id)))};
+    }),
     skipped: c.skipped,
     archives: c.archives,
     exam: c.exam,
@@ -219,6 +234,7 @@ function view(c, library = false, calculated, browse = false) {
         : !library && lesson
           ? {
               ...lesson,
+              reading: lesson.stage === "lesson" ? readingNotes(c,c.pages[c.active],lesson.method) : undefined,
               path: lesson.stage === "lesson" ? pathway(lesson,c.pages[c.active]) : undefined,
               foundation: lesson.stage === "lesson" ? coaching[lesson.method] : undefined,
               freshCount: unseenKeys(c,lesson).size,
@@ -261,7 +277,7 @@ async function upload(r) {
     : {
         id: randomUUID(),
         version: 0,
-        studySchema: 5,
+        studySchema: 6,
         name,
         scope,
         start,
@@ -552,6 +568,12 @@ async function update(c, b) {
           if (!lesson.session.hintUsed) requestHelp(lesson, { action: "hint" });
       }
       break;
+    case "paperSource": {
+      const q=paperEvidence(c)[b.paper]?.questions?.[b.question];
+      if(!Number.isInteger(b.paper)||!Number.isInteger(b.question)||!q) throw Error("试题已变化，请刷新");
+      recordExposure(c,[q.stem,...q.children.map(s=>s.stem)].join("\n"));
+      break;
+    }
     case "source":
       if (!p) throw Error("原文已变化，请刷新");
       recordExposure(c, p.text);
@@ -653,7 +675,7 @@ async function update(c, b) {
     refresh,
     b.action === "plan" ? b.config.sharedDaily : undefined,
   );
-  if (["draft", "source", "topicHint"].includes(b.action))
+  if (["draft", "source", "paperSource", "topicHint"].includes(b.action))
     return { version: c.version };
   return view(
     c,

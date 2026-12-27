@@ -169,6 +169,30 @@ export function paperEvidence(c) {
   return [...papers.values()];
 }
 
+// Use the same paper and question numbering as the map. Never copy the stem
+// into the handbook. A composite question may have several independent skills.
+export function methodSources(papers) {
+  const index = new Map();
+  for (const [paperIndex, paper] of papers.entries()) {
+    for (const [questionIndex, q] of paper.questions.entries()) {
+      for (const method of q.methods) {
+        const children = q.children.filter(child=>child.methods.includes(method));
+        const refs = children.length ? children.flatMap(child=>child.refs) : q.refs;
+        const parts = children.map(child=>"（"+child.number+"）").join("、");
+        const label = [
+          "卷 "+(paperIndex+1),
+          paper.year ? paper.year+" 年" : "",
+          q.section && /^[一二三四五六七八九十]+$/.test(q.section) ? "第 "+q.section+" 部分" : "",
+          (q.number ? "第 "+q.number+" 题" : "题号待核对 · 顺序 "+(questionIndex+1))+parts,
+        ].filter(Boolean).join(" · ");
+        if(!index.has(method))index.set(method,[]);
+        index.get(method).push({paperIndex,questionIndex,label,pages:[...new Set(refs.map(r=>r.page))]});
+      }
+    }
+  }
+  return index;
+}
+
 // Match distinctive complete stems/answers. Never block an unrelated page solely
 // because it shares a short choice, a numeric result or a chapter heading.
 export function isolation(files) {

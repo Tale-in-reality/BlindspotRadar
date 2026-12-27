@@ -70,7 +70,7 @@ const ok = (s) => typeof s === "string" && s.trim() && s.length <= 5000;
 const many = (a) => Array.isArray(a) && a.length && a.every(ok);
 export async function aiLesson(p) {
   const l = await ask(
-    "concept为知识卡标题，intro用生活类比帮助初学者理解，points解释术语、适用条件与常见陷阱。沿用原文符号。不出题、不生成标准答案或例题数值。",
+    "concept为知识卡标题，intro用生活类比帮助初学者理解，points解释术语、适用条件与常见陷阱。优先沿用本段明确定义的术语和符号。同符多义时并列指出不同用法，不替换原定义；未定义的符号不得猜测含义或出处。不出题、不生成标准答案或例题数值。",
     p.text,
     lesson,
   );
