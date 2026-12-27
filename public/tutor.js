@@ -256,8 +256,10 @@ function readerView() {
   const pending = chapter.sections.filter((part) => !part.lesson);
   const groups = sy.clusters.filter((g) => g.ids.length > 1);
   return (
+    knowledgePanel() +
     compactOverview() +
     `<section class="box"><small>范围内去重正文 ${sy.count} 段 · ${sections.length} 节 · 已精讲 ${sections.filter((x) => x.lesson).length} 节</small>
+ <div class="row">${list.ai && sections.some((x) => !x.lesson) ? btn("生成全课速成教材", "writeCourse", index) : ""}${btn("导出全课 Markdown", "downloadBook", "", "ghost")}</div>
  <h2>${h(s.name)} · ${h(s.rows[0].title)}</h2>
  <label>课程目录<select id="readerIndex">${sections.map((part, i) => `<option value="${i}" ${index === i ? "selected" : ""}>${h(part.name)} · 第 ${i + 1} 节 · ${h(part.rows[0].title)}${part.lesson ? " · 已精讲" : ""}</option>`).join("")}</select></label>
  <p>先按原资料顺序理解概念，再做题。每节最多 8 段，摘录不代替全文；只含作业时请补充教材。</p>
@@ -310,21 +312,38 @@ async function readerAction(a, id) {
   readerKey = part.key;
   if (a === "readPart") return show("reader");
   const chapter = sy.chapters.find((ch) => ch.sections.includes(part));
-  const todo = (a === "writeOne" ? [part] : chapter.sections).filter(
-    (s) => !s.lesson,
-  );
+  const todo = (
+    a === "writeCourse"
+      ? sy.chapters.flatMap((ch) => ch.sections)
+      : a === "writeOne"
+        ? [part]
+        : chapter.sections
+  ).filter((s) => !s.lesson);
   if (
     !confirm(
-      "将分 " +
+      (list.provider?.model || "当前模型") +
+        " · " +
+        (a === "writeCourse" ? "生成全课速成教材，已生成节将跳过。" : "") +
+        "将分 " +
         todo.length +
-        " 次发送本节或本章的标题、上节末主题、两条回顾、最多四条术语原句及每段前350字给配置的模型。每节自动保存，刷新可中止后续请求。继续？",
+        " 次发送各节的标题、上节末主题、两条回顾、最多四条术语原句及每段前350字给配置的模型。每节自动保存，刷新可中止后续请求。继续？",
     )
   )
     return;
   for (const [i, s] of todo.entries()) {
+    readerKey = s.key;
     $("#busy").textContent =
       "编写教材 " + (i + 1) + " / " + todo.length + " · 已完成部分自动保存";
-    await action("writeSection", { key: s.key }, "reader");
+    try {
+      await action("writeSection", { key: s.key }, "reader");
+    } catch (e) {
+      throw Error(
+        "教材在本批第 " +
+          (i + 1) +
+          " 节停止，之前已保存，重新生成会跳过已完成节。" +
+          e.message,
+      );
+    }
   }
 }
 const readingCache = new WeakMap();

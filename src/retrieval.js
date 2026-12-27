@@ -1,4 +1,4 @@
-import { revision, roleOf } from "./topics.js";
+import { hash, revision, roleOf } from "./topics.js";
 import { source } from "./reader.js";
 import { matches } from "./questions.js";
 
@@ -113,4 +113,81 @@ export function resolve(
     if (!blocked(quote)) found.push({ id: page.id, quote, stage: r.stage });
   }
   return found;
+}
+
+// Versioned lexical index: no embedding uploads. Rebuild after any course edit.
+let cache;
+export function searchCourse(c, query, blocked) {
+  if (
+    typeof query !== "string" ||
+    query.trim().length < 2 ||
+    query.length > 160
+  )
+    throw Error("请输入 2–160 字的课程知识点");
+  const clean = (s) => s.normalize("NFKC").toLowerCase().replace(/\s/g, "");
+  const visible = c.pages.filter((page) => eligible(c, page, blocked));
+  const key = hash(
+    c.id,
+    c.version,
+    visible.map((p) => [p.id, revision(p)]),
+  );
+  if (!c.id || c.version === undefined || !cache || cache.key !== key) {
+    const rows = [],
+      postings = new Map();
+    let size = 0;
+    for (const page of visible) {
+      for (const [quote] of page.text
+        .slice(0, 12000)
+        .matchAll(/[^。；！？\n\r]{4,240}/gu)) {
+        if (size >= 3000000 || rows.length >= 40000) break;
+        if (/参考答案|正确答案|我的答案|得分/.test(quote)) continue;
+        const norm = clean(quote);
+        size += quote.length;
+        const id = rows.length;
+        rows.push({ id: page.id, quote, norm });
+        for (const term of tokens(norm)) {
+          if (!postings.has(term)) postings.set(term, []);
+          postings.get(term).push(id);
+        }
+      }
+    }
+    cache = {
+      key,
+      rows,
+      postings,
+      truncated: size >= 3000000 || rows.length >= 40000,
+    };
+  }
+  const { rows, postings, truncated } = cache;
+  const scores = new Map(),
+    needle = clean(query);
+  for (const term of tokens(needle)) {
+    const hits = postings.get(term) || [];
+    for (const id of hits)
+      scores.set(
+        id,
+        (scores.get(id) || 0) + Math.log(1 + rows.length / hits.length),
+      );
+  }
+  const seen = new Set(),
+    hits = [];
+  for (const [id, row] of rows.entries()) {
+    const exact = row.norm.includes(needle);
+    if (!exact && !scores.has(id)) continue;
+    if (seen.has(row.norm)) continue;
+    seen.add(row.norm);
+    hits.push({
+      id: row.id,
+      quote: row.quote,
+      exact,
+      score:
+        (exact ? 10000 : 0) +
+        (scores.get(id) || 0) / Math.sqrt(1 + row.norm.length / 100),
+    });
+  }
+  return {
+    count: rows.length,
+    truncated,
+    hits: hits.sort((a, b) => b.score - a.score).slice(0, 8),
+  };
 }

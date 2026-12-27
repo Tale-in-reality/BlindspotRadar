@@ -38,7 +38,7 @@ async function api(path, body) {
     "/api/" + path,
     body
       ? {
-          method: "POST",
+          method: "POST",headers:{"X-Provider":list?.provider?.epoch||""},
           body: body instanceof FormData ? body : JSON.stringify(body),
         }
       : {},
@@ -389,10 +389,11 @@ document.onclick = (e) => {
     id = Number(b.dataset.id);
   run(
     async () => {
+      if(await cloudAction(a,id))return;
       if(a==="lab")return show("lab");
       if(a.startsWith("lab:"))return labAction(a.slice(4),id);
       if(a==="transfer")return compareCourses();
-      if(["readPart","writeOne","writeChapter","groupMethods"].includes(a))return readerAction(a,id);
+      if(["readPart","writeOne","writeChapter","writeCourse","groupMethods"].includes(a))return readerAction(a,id);
       if(a==="reader")return show("reader");
       if (a==="tutor"){
         if(c.practicing || c.lesson?.stage==="paused")throw Error("请先完成进行中的练习");
@@ -606,6 +607,7 @@ document.onchange = (e) => {
 };
 run(async () => {
   list = await api("list");
+  refreshProvider();
   await load(
     new URLSearchParams(location.search).get("course") || list.courses[0]?.id,
   );

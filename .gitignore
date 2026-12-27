@@ -30,3 +30,4 @@ docs/acceptance.md
 /ollama.exe
 /local-models/
 __pycache__/
+/deepseekapi.txt
