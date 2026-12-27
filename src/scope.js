@@ -128,6 +128,29 @@ function questionBlocks(block) {
   const parts = cuts.slice(1).map((end, i) => block.slice(cuts[i], end));
   return new Set(parts.map(detect).filter(Boolean)).size >= 2 ? parts : [block];
 }
+export function editChapterRange(f, {op,index,end,value}) {
+  if (f.chapter || f.failed || f.hold || f.overlap || f.duplicate)
+    throw Error("请先清空整份章号并恢复资料");
+  const rows = f.results;
+  if (op === "undoRange") {
+    const batch = f.chapterRanges?.at(-1);
+    if (!batch || batch.end >= rows.length ||
+        rows.slice(batch.index,batch.end+1).some(r=>r.manualChapter !== batch.ch))
+      throw Error("没有可撤销的区间或页序已变化");
+    for (let i=batch.index;i<=batch.end;i++) delete rows[i].manualChapter;
+    f.chapterRanges.pop();
+    return;
+  }
+  if (op !== "chapterRange" || !Number.isInteger(index) || !Number.isInteger(end) ||
+      index < 0 || end < index || end >= rows.length || !/^[1-9]\d{0,2}$/.test(String(value)))
+    throw Error("请检查起止序号及章号（1–999）");
+  if (rows.slice(index,end+1).some(r=>r.manualChapter))
+    throw Error("区间包含已校准内容，请先撤销或缩小范围");
+  const ch = Number(value);
+  for (let i=index;i<=end;i++) rows[i].manualChapter = ch;
+  (f.chapterRanges ??= []).push({index,end,ch});
+}
+
 export function chapters(files, input) {
   let { inc, exc, terms, sections, excludedSections } = rules(input),
     list = [];
@@ -137,7 +160,7 @@ export function chapters(files, input) {
       f.name.match(
         /(?:chapter|lecture|ch\.?)[ _-]*(\d{1,3})|^(\d{1,2})[ ._-]+/i,
       );
-    let ch = match ? num(match[1] || match[2]) : null;
+    let inferred = match ? num(match[1] || match[2]) : null;
     let section = null,
       excludedHeading = null;
     for (const [partIndex, row] of f.results.entries()) {
@@ -148,20 +171,22 @@ export function chapters(files, input) {
         if (!block.trim()) continue;
         blockNo++;
         const head = block.match(new RegExp("^\\s*第\\s*(" + n + ")\\s*章"));
-        if (head) ch = num(head[1]);
+        if (head) inferred = num(head[1]);
         const en = block.match(
           /^\s*(?:(?:chapter|lecture|ch\.?)[ _-]*(\d{1,3})|第(\d+)讲)/i,
         );
-        if (en) ch = Number(en[1] || en[2]);
-        const sub = sectionOf(block.slice((head || en)?.[0].length || 0), ch);
+        if (en) inferred = Number(en[1] || en[2]);
+        const sub = sectionOf(block.slice((head || en)?.[0].length || 0), inferred);
         if (head || en || sub || row.question) {
           excludedHeading = null;
           section = sub?.[1] ?? null;
-          if (sub) ch = sub[0];
+          if (sub) inferred = sub[0];
         }
-        if (f.chapter) ch = Number(f.chapter);
+        // Keep heading inference independent of temporary range overrides.
+        const forced = f.chapter || row.manualChapter;
+        const ch = forced ? Number(forced) : inferred;
         const sectionId =
-          section !== null && ch !== null ? ch + "." + section : null;
+          section !== null && ch !== null && (!row.manualChapter || ch === inferred) ? ch + "." + section : null;
         const title = block
           .slice((head || en)?.[0].length || 0)
           .trim()
@@ -189,7 +214,7 @@ export function chapters(files, input) {
             raw.toLowerCase().includes(t.word.toLowerCase()),
           );
           const conflict =
-            !f.chapter && !!match && ch !== num(match[1] || match[2]);
+            !forced && !!match && ch !== num(match[1] || match[2]);
           let reason = "纳入";
           if (exc.has(ch) || excludedSections.has(sectionId))
             reason = "明确排除";

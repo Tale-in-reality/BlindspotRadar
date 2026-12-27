@@ -1,3 +1,4 @@
+import { pageLinks } from "./word-links.js";
 import { exportEvidence, previewEvidence, applyEvidence, undoEvidence, rename } from "./exchange.js";
 import { questionRecord } from "./assignment.js";
 import { updateLinks } from "./dependencies.js";
@@ -30,7 +31,7 @@ import { matches } from "./questions.js";
 import { paperEvidence, isolation } from "./papers.js";
 import { homework, linkAnswer } from "./homework.js";
 import { labs } from "./labs.js";
-import { importReport } from "./scope.js";
+import { importReport, editChapterRange } from "./scope.js";
 import { manual } from "./manual.js";
 import { configuration, finishTask, replan, planCourses } from "./planner.js";
 import {
@@ -378,6 +379,8 @@ async function update(c, b) {
         throw Error("资料与预留内容重复，请先恢复预留组");
       if (f.hold && b.op !== "hold" && !(f.failed && b.op === "retry"))
         throw Error("请先恢复资料");
+      if (["split","unsplit"].includes(b.op) && f.chapterRanges?.length)
+        throw Error("请先撤销章节区间再调整页序");
       if (b.op === "previewSplit") return splitPdf(dir, f, b, true);
       if (b.op === "split") {
         await splitPdf(dir, f, b, false);
@@ -413,6 +416,10 @@ async function update(c, b) {
         f.role = b.value;
       } else if (b.op === "main") {
         f.main = !f.main;
+      } else if (["chapterRange","undoRange"].includes(b.op)) {
+        editChapterRange(f,b);
+      } else if (b.op === "chapter" && f.chapterRanges?.length && b.value) {
+        throw Error("请先撤销章节区间再设置整份章号");
       } else if (b.op === "chapter" && /^\d{0,3}$/.test(String(b.value)))
         f.chapter = b.value;
       else if (b.op === "retry" && f.failed) {
@@ -471,7 +478,7 @@ async function update(c, b) {
       } else throw Error("无效操作");
       if (b.op !== "card") {
         rebuild(c, b.op === "chapter");
-        if (["split", "unsplit"].includes(b.op)) c.groups = [];
+        if (["split", "unsplit", "chapterRange", "undoRange"].includes(b.op)) c.groups = [];
       }
       break;
     }
@@ -720,7 +727,7 @@ createServer(async (r, s) => {
                   related: [],
                   match: null,
                 }
-              : { ...f, originalResults: undefined, role: roleOf(f) },
+              : { ...f, originalResults: undefined, role: roleOf(f), pageLinks: pageLinks(c.files,f) },
           );
         if (op === "clip") {
           let item = c.clips?.find(

@@ -8,13 +8,13 @@
 
 每次修改前先查阅[开发进度](PROGRESS.md)，从上次断点继续。修改后同步更新进度和验证结果，详见[项目工作约定](AGENTS.md)。
 
-从 [Goal 协作任务单](docs/goals/README.md) 选择任务。当前优先复验首课 Word 定位与真人独立作答，再补齐 2.8 最小前置补课；A2、A3 已有离线实现，已通过[Chrome 保存网页导入](docs/goals/A2-A3.md#saved-page)，待[在线扩展验收](docs/goals/A2-A3.md#l1-l3)。先在 Issue 中说明认领范围，再提交含测试结果的 PR。后续阶段见[完整任务与验收清单](docs/goals/roadmap.md)。
+从 [Goal 协作任务单](docs/goals/README.md) 选择任务。当前优先复验 A4 图形和 A6 章节归类，真人独立作答暂缓，再补齐 2.8 最小前置补课；A2、A3 已有离线实现，已通过[Chrome 保存网页导入](docs/goals/A2-A3.md#saved-page)，待[在线扩展验收](docs/goals/A2-A3.md#l1-l3)。先在 Issue 中说明认领范围，再提交含测试结果的 PR。后续阶段见[完整任务与验收清单](docs/goals/roadmap.md)。
 
 ## 旧课件和 Word 页码
 
 新导入的旧 PPT 优先读取活动幻灯片索引；无法核准页序时只提供文本段。之前已入库的课件不会自动重解析。
 
-Word 直接导入按段落定位。需要固定页码时，Windows 安装桌面 Word 后关闭现有 Word 窗口，在项目根目录运行以下 PowerShell 命令，选择本机已有的文档。将输出 PDF 当作课程资料导入，避免同一份 Word 和 PDF 重复计入。
+Word 直接导入按段落定位。需要固定页码时，Windows 安装桌面 Word 后关闭现有 Word 窗口，在项目根目录运行以下 PowerShell 命令，选择本机已有的文档。只需固定页时单独导入 PDF。需要双向跳转时，把原件与工具生成的同名副本（例如 讲义.docx 和 讲义.docx.pdf）导入同一课程，在资料中心打开对应段落或页，点击「固定版式 PDF」或「对应 Word 原文」。跨页段可以选择多个页码。仅匹配规范化后至少 8 字符且可唯一定位的文本；重复、字体转换造成的差异或未校对 OCR 可能无法定位。两份文件仍是独立资料，确认复习范围时避免重复纳入。
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path work | Out-Null

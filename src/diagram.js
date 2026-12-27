@@ -1,3 +1,4 @@
+import { formats, checkVisual } from "./visual-check.js";
 // Keep image transfer local. Never use the optional remote text endpoint here.
 export async function diagram(image, task) {
   if (
@@ -20,21 +21,17 @@ export async function diagram(image, task) {
     throw Error(
       "没有本地视觉模型。可先用选区 OCR 核对原图，或配置 VISION_MODEL。",
     );
-  const instruction = {
-    graph:
-      "逐条列出图中状态与有向边（源、符号、目标）。解释初态终态、举一个可核对的输入路径。看不清的箭头写待核对。",
-    tree: "按父子关系恢复思维导图或语法树，输出缩进大纲；再说明根节点、分支意义和知识依赖。",
-    formula: "将公式转换为 LaTeX，保留上下标、希腊字母和集合，逐一解释符号。",
-    table: "逐格输出 Markdown 表格，保留空格与表头，解释该表如何使用。",
-  }[task];
-  if (!instruction) throw Error("未知读图类型");
+  if (!Object.hasOwn(formats, task)) throw Error("未知读图类型");
+  const instruction =
+    "只输出一个 JSON 对象，不要解释。看不清写待核对。不要重复符号。只提取图内数据，状态用字符串，双圈是终态，箭头决定方向。严格遵守结构：" +
+    formats[task];
   const r = await fetch(url + "/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       model: model.name,
       stream: false,
-      options: { temperature: 0, num_predict: 650, num_ctx: 4096 },
+      options: { temperature: 0.1, num_predict: 600, num_ctx: 8192 },
       messages: [
         {
           role: "user",
@@ -48,5 +45,6 @@ export async function diagram(image, task) {
   if (!r.ok) throw Error("图像模型调用失败，请检查显存和模型能力");
   const content = (await r.json())?.message?.content;
   if (!content) throw Error("未取得有效图像说明");
-  return { text: content, model: model.name };
+  const { data, issues } = checkVisual(task, content);
+  return { text: content, model: model.name, data, issues, review: true };
 }

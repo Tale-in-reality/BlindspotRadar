@@ -405,7 +405,9 @@ async function openFile(id, i = 0) {
     return;
   }
   let r = f.results[idx],
-    chapter = c.pages.find((p) => p.file === id && p.ch)?.ch || "";
+    current = c.pages.find((p) => p.file === id && p.partIndex === idx),
+    chapter = f.chapter || r?.manualChapter || current?.ch || "";
+  const last = f.chapterRanges?.at(-1);
   const primary =
     f.match && c.pages.find((p) => p.file === f.match.id && p.ch)?.ch;
   $("reader").innerHTML =
@@ -414,7 +416,7 @@ async function openFile(id, i = 0) {
    f.failed
      ? button("重试读取", "retry")
      : `<p>${h(f.role || "自动识别")}${f.bundle ? " · 同组操作 " + h(f.bundle) : ""}${f.exposed ? " · 已进入过导读，不再作为未见试卷" : ""}</p>${!f.hold ? '<select id="setrole" aria-label="更正资料类别">' + [...$("role").options].map((o) => "<option " + (o.value === f.role ? "selected" : "") + ">" + h(o.value) + "</option>").join("") + "</select>" : ""}${button(f.main ? "取消主资料" : "设为主资料", "main")}${button(f.hold ? "恢复学习" : "隔离为预留卷", "hold")}
- <input type="number" id="chapter" min="1" max="999" placeholder="章号" value="${h(chapter)}">${button("校准章节", "align")}
+ <input type="number" id="chapter" min="1" max="999" placeholder="章号" value="${h(chapter)}">${button("校准整份", "align")}
  <p>${f.similar ? "近似版本：" + h(f.similar) : ""} ${f.match ? "主资料候选：" + h(f.match.name) + "，请核对后校准章号。" : ""}</p>${primary ? button("采用主资料第 " + primary + " 章", "match") : ""}
  ${(f.related || []).map((m) => `<button class="link" data-file="${m.id}">关联 · ${h(m.name)} · ${m.score}%</button>`).join("")}
  ${f.hold ? "<p>已从教学、导读和卡片中隔离。恢复后再查看。</p>" : `<div id="content"></div>`}`
@@ -451,6 +453,11 @@ async function openFile(id, i = 0) {
   const meta = await api(media("meta", page));
   $("content").innerHTML =
     `<div class="row">${button("上一段", "prev")}<select id="page">${f.results.map((v, j) => `<option value="${j}" ${idx === j ? "selected" : ""}>${h(v.loc)} ${v.checked ? "已校对" : v.ocr ? "OCR" : ""}</option>`).join("")}</select>${button("下一段", "next")}</div>
+ <div class="row">第 ${idx+1} 条至 <input id="rangeEnd" type="number" min="${idx+1}" max="${f.results.length}" value="${idx+1}"> 条
+ ${button("应用上方章号到区间","assignRange")}
+ ${last ? button("撤销第 "+(last.index+1)+"–"+(last.end+1)+" 条校准","undoRange") : ""}
+ ${h(current?.reason || "")} ${h(current?.chapterHint?.map(x=>"建议第 "+x.ch+" 章（同考法 "+x.count+" 份资料）").join("；") || "")}</div>
+ ${f.pageLinks ? `<div class="row" id="wordLinks"><b>${f.kind==="pdf"?"对应 Word 原文":"固定版式 PDF"}</b>${f.pageLinks[idx].map(x=>`<button class="link" data-file="${h(x.file)}" data-part="${x.part}">${h(x.label)}</button>`).join("") || "未找到唯一匹配，请对照原件"}</div>` : ""}
  ${visual ? `${button("查看原页", "render")}<input type="number" min="1" id="physical" value="${page}"> ${f.kind === "ppt" ? "旧 PPT 文本段和物理页可能不一致，请核对。" : ""}${/^(pptx?|pdf)$/.test(f.kind) ? button("识别页面表格", "tabulate") + button("重新 OCR 本页", "rescan") : ""}` : ""}
  ${f.kind === "pdf" ? '<div id="slideTools"></div>' : ""}
  <div id="tables">${meta.tables
@@ -460,7 +467,7 @@ async function openFile(id, i = 0) {
  ${meta.images.length ? `<details><summary>内嵌图片 · ${meta.images.length}</summary>${meta.images.map((_, i) => `<img loading="lazy" src="${media("embedded", i + 1)}">`).join("")}</details>` : ""}
  <div id="cropper" hidden><p>拖框选择题图，或按打印布局分格。先核对页码，选区只保留图像。</p>
  <div id="imgwrap"><canvas id="canvas"></canvas></div><input id="rows" type="number" value="2" min="1" max="8"> 行 × <input id="cols" type="number" value="1" min="1" max="8"> 列 ${button("生成分格", "split")}<div id="cells"></div>
- <img id="clip"><div><button id="ocr">选区 OCR 与网格</button><select id="vision"><option value="graph">自动机与流程图</option><option value="tree">思维导图与语法树</option><option value="formula">公式转 LaTeX</option><option value="table">表格转 Markdown</option></select><button id="interpret">本地视觉解读</button></div><br>${button("复制选区", "copy")}${button("下载 PNG", "png")}${button("取消选区", "clear")}</div>
+ <img id="clip"><div><button id="ocr">选区 OCR 与网格</button><select id="vision"><option value="graph">自动机与流程图</option><option value="tree">思维导图与语法树</option><option value="formula">公式转 LaTeX</option><option value="table">表格行列识别</option></select><button id="interpret">本地视觉解读</button></div><br>${button("复制选区", "copy")}${button("下载 PNG", "png")}${button("取消选区", "clear")}</div>
  ${r.question ? recordView(r.question) : ""}<h3>文字校对</h3><p id="cue">${r.ocr ? "OCR 低置信行：" + r.uncertain + "。箭头、上下标和空串 ε 需核对。" : "修改只写入课程副本，不覆盖原文件。"}</p>
  <textarea id="text">${h(r.text)}</textarea>${r.revisions?.length ? "<details><summary>修订记录 · " + r.revisions.length + " 次</summary>" + r.revisions.map((x) => "<pre>" + h(x.text) + "</pre>").join("") + button("恢复初始文本", "original") + "</details>" : ""}
  ${button("保存校对", "edit")}${button("按位置看层级", "tree")}${button("整理特殊符号", "symbols")}
@@ -484,6 +491,10 @@ async function openFile(id, i = 0) {
       $("cropper").hidden = true;
       $("tables").innerHTML = "";
     };
+  $("assignRange").onclick = () => run(() => manage("chapterRange", {
+    end: Number($("rangeEnd").value)-1, value: $("chapter").value,
+  }));
+  if ($("undoRange")) $("undoRange").onclick = () => run(() => manage("undoRange"));
   $("page").onchange = (e) => run(() => openFile(id, +e.target.value));
   $("prev").onclick = () => run(() => openFile(id, Math.max(0, idx - 1)));
   $("next").onclick = () => run(() => openFile(id, idx + 1));
@@ -604,8 +615,8 @@ function prepare() {
 async function inspect(task) {
   const box = cut || $("canvas");
   let scaled = box;
-  if (task !== "ocr" && Math.max(box.width, box.height) > 1280) {
-    const scale = 1280 / Math.max(box.width, box.height);
+  const scale = Math.min(1,1100 / Math.max(box.width, box.height),Math.sqrt(440000/(box.width*box.height)));
+  if (task !== "ocr" && scale < 1) {
     scaled = document.createElement("canvas");
     scaled.width = box.width * scale;
     scaled.height = box.height * scale;
@@ -613,16 +624,36 @@ async function inspect(task) {
   }
   const pic = scaled.toDataURL();
   $("cue").textContent = "正在分析图片…";
-  const result = await api("/api/action", {
-    course: c.id,
-    version: c.version,
-    action: task === "ocr" ? "region" : "vision",
-    task,
-    image: pic,
-  });
-  $("cue").textContent = result.model
-    ? "视觉解读 · " + result.model + "，请对照原图"
-    : "选区 OCR，低置信行 " + result.uncertain + "，请校对";
+  if (task === "table" && !cut && $("tabulate")) {
+    const grids = await api(media("tables", physical()));
+    if (grids.length) {
+      $("tables").innerHTML = grids.map(grid).join("");
+      $("cue").textContent = "已使用原生表格，请对照原图";
+      $("lines").textContent = "";
+      return;
+    }
+  }
+  let result;
+  try {
+    result = await api("/api/action", {
+      course: c.id,
+      version: c.version,
+      action: task === "ocr" ? "region" : "vision",
+      task,
+      image: pic,
+    });
+  } catch (error) {
+    $("lines").textContent = "";
+    $("cue").textContent = error.message + "，可对照原图手动校对或使用选区 OCR";
+    return;
+  }
+  if (task !== "ocr") {
+    $("lines").textContent = result.text;
+    $("cue").textContent = result.model + " · 待核对：" +
+      (result.issues.join("；") || "结构通过，仍需核实方向、符号及内容");
+    return;
+  }
+  $("cue").textContent = "选区 OCR，低置信行 " + result.uncertain + "，请校对";
   $("lines").textContent = result.text;
   if (result.grid?.length) $("tables").innerHTML = grid(result.grid);
   $("question").value = result.text;
