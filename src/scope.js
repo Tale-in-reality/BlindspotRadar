@@ -278,17 +278,54 @@ export function chapters(files, input) {
     }
   }
   suggestChapters(list, files);
+  // Assign after segmentation so inference never changes neighbouring rows or IDs.
+  for (const p of list) {
+    if (p.ch != null || p.chapterHint?.length !== 1 || p.chapterHint[0].count < 2 ||
+        !["纳入", "章号未知，请确认"].includes(p.reason)) continue;
+    const {ch, count} = p.chapterHint[0];
+    const method = strongEvidence(p.text);
+    if (!method || !ch || terms.some(t=>!t.ids.length || t.ids.includes(ch)) ||
+        [...excludedSections].some(s=>s.startsWith(ch+"."))) continue;
+    p.ch = ch;
+    p.chapterAuto = {method, count};
+    delete p.chapterHint;
+    if (exc.has(ch)) p.reason = "明确排除";
+    else if ((inc.size || sections.size) && !inc.has(ch))
+      p.reason = sections.size ? "小节未知，请确认" : "范围外";
+    else p.reason = "纳入";
+    p.on = p.reason === "纳入";
+  }
   return list;
 }
 
-// A method is evidence, never permission to put an unknown page on the exam.
+function strongEvidence(text) {
+  const t = text.normalize("NFKC").replace(/\s/g,"").toUpperCase();
+  if (t.length > 360 || /课程总结|考试|题型|复习范围|试卷|目录|中间代码|正规语言|翻译方案|语法制导|拓广|项目集|LR\(/.test(t)) return;
+  const ll = /LL\(1\)/.test(t) && /文法|分析表|预测分析|分析过程/.test(t);
+  const sets = /FIRST|FOLLOW/.test(t) && /非终结|产生式|文法|FIRST.*FOLLOW/.test(t);
+  const fa = /NFA|DFA/.test(t) && /确定化|最小化|转换|构造/.test(t);
+  if (fa && (ll || sets)) return;
+  const method = detect(text);
+  if ((ll && method === "ll") || (sets && method === "first") || (fa && method === "nfa"))
+    return method;
+}
+
+// Hints alone never authorize inclusion; require a separate task-specific signal.
 export function suggestChapters(pages, files) {
   const sources = new Map(files.map(f => [f.id, f]));
+  // A packet and its linked screenshots, or a Word original and its fixed
+  // layout export, are one source even if they have different file IDs.
+  const origin = f => {
+    if (f.packetId || f.paperId) return f.packetId || f.paperId;
+    if (/\.docx?(?:\.pdf)?$/i.test(f.name))
+      return f.name.toLowerCase().replace(/\.pdf$/, "");
+    return f.id;
+  };
   const votes = new Map();
   for (const p of pages) {
     delete p.chapterHint;
     const f = sources.get(p.file);
-    if (!p.ch || p.unverified || !f || f.hold || f.overlap || f.duplicate ||
+    if (!p.ch || p.chapterAuto || p.unverified || !f || f.hold || f.overlap || f.duplicate ||
         f.failed || p.reason?.includes("冲突") || !(
           f.main || f.chapter || ["课件","教材"].includes(f.role) ||
           /课件|教材|讲义|第[一二三四五六七八九十0-9]+章/.test(f.name)
@@ -298,12 +335,13 @@ export function suggestChapters(pages, files) {
     if (!votes.has(method)) votes.set(method, new Map());
     const chapters = votes.get(method);
     if (!chapters.has(p.ch)) chapters.set(p.ch, new Set());
-    chapters.get(p.ch).add(p.file);
+    chapters.get(p.ch).add(origin(f));
   }
   for (const p of pages) {
-    if (p.ch || p.unverified) continue;
+    const f = sources.get(p.file);
+    if (p.ch || p.unverified || !f || f.failed || f.overlap || f.hold || f.duplicate) continue;
     const counts = [...(votes.get(detect(p.text)) || [])]
-      .map(([ch, ids]) => ({ch, count: ids.size - Number(ids.has(p.file))}))
+      .map(([ch, ids]) => ({ch, count: ids.size - Number(ids.has(origin(f)))}))
       .filter(x => x.count > 0).sort((a,b)=>b.count-a.count);
     if (counts.length) p.chapterHint = counts.slice(0,3);
   }

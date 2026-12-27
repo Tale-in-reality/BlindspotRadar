@@ -139,7 +139,7 @@ function scopeView() {
 <form id="scope" class="row"><input name="scope" value="${h(c.scope)}" placeholder="第1～6章，第4章不考浮点数"><button class="ghost">重新识别</button></form>
 <p>可填写「只考 3.2」或「第1～6章，第4章不考浮点数」。排除标题会沿用到下一处章节标题，请核对未标明小节的续页。</p></div>
 <form id="confirm" class="box"><div class="row"><h2>确认纳入内容</h2><div>${btn("全选", "all", "", "link") + btn("清空", "none", "", "link")}</div></div>
-${c.pages.map((p) => `<div class="part"><label><input type="checkbox" name="ids" value="${p.id}" ${p.unverified ? "disabled" : ""} ${p.on ? "checked" : ""}><b>${p.section || (p.ch ? "第 " + p.ch + " 章" : "章号未知")}</b> · ${h(p.reason)}${p.chapterHint ? " · 同类考法候选（未自动纳入）：" + p.chapterHint.map(x => "第" + x.ch + "章 " + x.count + "份来源").join("、") : ""}${p.unverified ? " · 待校对，仅阅读" : ""}</label><p>${p.hidePreview ? "含练习原题，展开后将记录查看。" : h(p.text.slice(0, 90))}</p>${ref(p)}</div>`).join("")}
+${c.pages.map((p) => `<div class="part"><label><input type="checkbox" name="ids" value="${p.id}" ${p.unverified ? "disabled" : ""} ${p.on ? "checked" : ""}><b>${p.section || (p.ch ? "第 " + p.ch + " 章" : "章号未知")}</b> · ${h(p.reason)}${p?.chapterAuto ? " · 自动归章（题型特征与 " + p.chapterAuto.count + " 份同类资料一致，可手动校准）" : ""}${p.chapterHint ? " · 同类考法候选（未自动纳入）：" + p.chapterHint.map(x => "第" + x.ch + "章 " + x.count + "份来源").join("、") : ""}${p.unverified ? " · 待校对，仅阅读" : ""}</label><p>${p.hidePreview ? "含练习原题，展开后将记录查看。" : h(p.text.slice(0, 90))}</p>${ref(p)}</div>`).join("")}
 <div class="row sticky"><b id="count">已选 ${c.pages.filter((p) => p.on).length} 段</b><button>确认范围，生成导读 →</button></div></form>`;
 }
 function firstUnit(topics) {

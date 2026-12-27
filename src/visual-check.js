@@ -6,7 +6,7 @@ export const formats = {
     '{"rows":[["左上格","右上格"],["左下格","右下格"]]}，一行一个数组，空格用空字符串',
   formula: '{"latex":"公式的 LaTeX 表达式","symbols":["关键符号"]}',
 };
-export function checkVisual(task, raw) {
+export function checkVisual(task, raw, ocr = "") {
   let data;
   const issues = [];
   try {
@@ -39,6 +39,19 @@ export function checkVisual(task, raw) {
       !data.symbols.every(valid)
     )
       issues.push("缺少公式或关键符号");
+    // One plausible production is not a transcription of a multi-line derivation.
+    const lines = ocr.split("\n").filter((line) => /→|->/.test(line)).length;
+    const arrows =
+      String(data.latex).match(/→|->|\\(?:longrightarrow|rightarrow|to)\b/g)
+        ?.length ?? 0;
+    if (lines >= 2 && arrows < lines)
+      issues.push(
+        "可能漏行：OCR 至少 " +
+          lines +
+          " 行产生式，视觉结果仅 " +
+          arrows +
+          " 个箭头",
+      );
     let depth = 0;
     for (const x of String(data.latex)) {
       if (x === "{") depth++;
@@ -90,6 +103,12 @@ export function checkVisual(task, raw) {
     )
       issues.push("初态或终态无效");
   }
+  if (
+    /"(?:关键符号|公式的 LaTeX 表达式|左上格|节点名|状态名|根节点名|输入符号)"/.test(
+      raw,
+    )
+  )
+    issues.push("输出含格式示例占位词");
   if (/待核对|不确定|无法辨认|\?\?/.test(raw))
     issues.push("模型报告不确定内容");
   return { data, issues: [...new Set(issues)] };

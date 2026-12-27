@@ -28,7 +28,12 @@ for (const [i, s] of samples.entries()) {
   ]) {
     const start = Date.now();
     try {
-      out[name] = await fn(png, task);
+      out[name] = await fn(
+        png,
+        name === "vision" && task === "graph" && s.alphabet === "ab"
+          ? "binaryGraph"
+          : task,
+      );
     } catch (e) {
       out[name] = { issues: [e.message] };
     }

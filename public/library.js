@@ -456,7 +456,7 @@ async function openFile(id, i = 0) {
  <div class="row">第 ${idx+1} 条至 <input id="rangeEnd" type="number" min="${idx+1}" max="${f.results.length}" value="${idx+1}"> 条
  ${button("应用上方章号到区间","assignRange")}
  ${last ? button("撤销第 "+(last.index+1)+"–"+(last.end+1)+" 条校准","undoRange") : ""}
- ${h(current?.reason || "")} ${h(current?.chapterHint?.map(x=>"建议第 "+x.ch+" 章（同考法 "+x.count+" 份资料）").join("；") || "")}</div>
+ ${h(current?.reason || "")}${current?.chapterAuto ? " · 自动归章（题型特征与 " + current.chapterAuto.count + " 份同类资料一致，可手动校准）" : ""} ${h(current?.chapterHint?.map(x=>"建议第 "+x.ch+" 章（同考法 "+x.count+" 份资料）").join("；") || "")}</div>
  ${f.pageLinks ? `<div class="row" id="wordLinks"><b>${f.kind==="pdf"?"对应 Word 原文":"固定版式 PDF"}</b>${f.pageLinks[idx].map(x=>`<button class="link" data-file="${h(x.file)}" data-part="${x.part}">${h(x.label)}</button>`).join("") || "未找到唯一匹配，请对照原件"}</div>` : ""}
  ${visual ? `${button("查看原页", "render")}<input type="number" min="1" id="physical" value="${page}"> ${f.kind === "ppt" ? "旧 PPT 文本段和物理页可能不一致，请核对。" : ""}${/^(pptx?|pdf)$/.test(f.kind) ? button("识别页面表格", "tabulate") + button("重新 OCR 本页", "rescan") : ""}` : ""}
  ${f.kind === "pdf" ? '<div id="slideTools"></div>' : ""}
@@ -467,7 +467,7 @@ async function openFile(id, i = 0) {
  ${meta.images.length ? `<details><summary>内嵌图片 · ${meta.images.length}</summary>${meta.images.map((_, i) => `<img loading="lazy" src="${media("embedded", i + 1)}">`).join("")}</details>` : ""}
  <div id="cropper" hidden><p>拖框选择题图，或按打印布局分格。先核对页码，选区只保留图像。</p>
  <div id="imgwrap"><canvas id="canvas"></canvas></div><input id="rows" type="number" value="2" min="1" max="8"> 行 × <input id="cols" type="number" value="1" min="1" max="8"> 列 ${button("生成分格", "split")}<div id="cells"></div>
- <img id="clip"><div><button id="ocr">选区 OCR 与网格</button><select id="vision"><option value="graph">自动机与流程图</option><option value="tree">思维导图与语法树</option><option value="formula">公式转 LaTeX</option><option value="table">表格行列识别</option></select><button id="interpret">本地视觉解读</button></div><br>${button("复制选区", "copy")}${button("下载 PNG", "png")}${button("取消选区", "clear")}</div>
+ <img id="clip"><div><button id="ocr">选区 OCR 与网格</button><select id="vision"><option value="graph">通用视觉：自动机与流程图</option><option value="binaryGraph">自动机专项（a,b；单个数字或 X/Y/Z 状态）</option><option value="tree">思维导图与语法树</option><option value="formula">公式转 LaTeX</option><option value="table">表格行列识别</option></select><button id="interpret">本地视觉解读</button></div><br>${button("复制选区", "copy")}${button("下载 PNG", "png")}${button("取消选区", "clear")}</div>
  ${r.question ? recordView(r.question) : ""}<h3>文字校对</h3><p id="cue">${r.ocr ? "OCR 低置信行：" + r.uncertain + "。箭头、上下标和空串 ε 需核对。" : "修改只写入课程副本，不覆盖原文件。"}</p>
  <textarea id="text">${h(r.text)}</textarea>${r.revisions?.length ? "<details><summary>修订记录 · " + r.revisions.length + " 次</summary>" + r.revisions.map((x) => "<pre>" + h(x.text) + "</pre>").join("") + button("恢复初始文本", "original") + "</details>" : ""}
  ${button("保存校对", "edit")}${button("按位置看层级", "tree")}${button("整理特殊符号", "symbols")}
@@ -648,7 +648,8 @@ async function inspect(task) {
     return;
   }
   if (task !== "ocr") {
-    $("lines").textContent = result.text;
+    $("lines").textContent = result.text +
+      (result.comparison ? "\n\nOCR 对照（仅参考）\n" + result.comparison : "");
     $("cue").textContent = result.model + " · 待核对：" +
       (result.issues.join("；") || "结构通过，仍需核实方向、符号及内容");
     return;

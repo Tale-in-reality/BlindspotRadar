@@ -76,3 +76,21 @@ test("树环、缺列、截断公式和非法 JSON 必须复核", () => {
   }
   assert.ok(checkVisual("formula", "{").issues.length);
 });
+
+test("视觉模型复读示例或只转录一行时标疑", () => {
+  const input = JSON.stringify({ latex: "A \\to X", symbols: ["关键符号"] });
+  const { issues } = checkVisual("formula", input, "A→X\nB→Y");
+  assert.ok(issues.some((x) => x.includes("占位")));
+  assert.ok(issues.some((x) => x.includes("漏行")));
+  assert.deepEqual(
+    checkVisual(
+      "formula",
+      JSON.stringify({
+        latex: "A \\to X\nB \\rightarrow Y",
+        symbols: ["X", "Y"],
+      }),
+      "A→X\nB→Y",
+    ).issues,
+    [],
+  );
+});
