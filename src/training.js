@@ -71,6 +71,7 @@ export function revisitError(l) {
   const mistake = l.result.errors[0];
   const card = coaching[l.method];
   const focus = {
+    cache: 2 - (l.result.diagnosis?.focus ?? 0),
     spool: mistake.name.includes("等待") ? 1 : 2,
     first: mistake.name.startsWith("FOLLOW") ? 2 : 1,
     ll: mistake.answer === "ε" ? 2 : mistake.answer === "×" ? 0 : 1,
@@ -146,12 +147,12 @@ export function saveDraft(l, b) {
   }
   s.draft = [...draft];
 }
-export function requestHelp(l, b) {
+export function requestHelp(l, b, course = {}) {
   saveDraft(l, b);
   const s = l.session;
   if (b.action === "hint") {
     s.hintUsed = true;
-    s.hintStep = Math.min(coaching[l.method] ? 5 : 1, (s.hintStep || 0) + 1);
+    s.hintStep = Math.min(guidance(course, l, current(l)).length, (s.hintStep || 0) + 1);
     s.hintsHidden = false;
   }
   if (b.action === "review") s.reviewed = true;

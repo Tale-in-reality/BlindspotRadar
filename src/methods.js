@@ -104,6 +104,10 @@ function timerPeriodTask(text) {
     /(?:计算|求|多少|多长)[^。！？]{0,100}(?:定时时间|周期)|(?:定时时间|周期)(?:是|为|有)?(?:多少|多长)/.test(t);
 }
 
+function mappingTask(t) {
+  return /哪种映[射像]|映[射像]方式|(?:判断|是否|辨别).{0,12}(?:直接映[射像]|相联|映[射像]类型)/.test(t);
+}
+
 export function detect(text) {
   const t = text.normalize("NFKC");
   if (unsupported(t)) return null;
@@ -113,7 +117,7 @@ export function detect(text) {
   if (/cache|高速缓[冲存]/i.test(t)) {
     if (/平均(?:访存|访问|存取)时间|\bAMAT\b/i.test(t)) return "cacheTime";
     if (/命中率|缺失率|失效率/.test(t)) return "cacheHit";
-    if (/判断|是否|哪种映射|映射方式/.test(t)) return "cacheMapping";
+    if (mappingTask(t)) return "cacheMapping";
     if (/作用|用途|局部性|为什么|为何/.test(t)) return "cacheRole";
     if (/直接映[射像]/.test(t)) return "cache";
     return null;
@@ -144,6 +148,11 @@ export function detect(text) {
 }
 export function unsupported(t) {
   if (/条件不足|缺少条件|无法确定|信息不足|资料不全/.test(t)) return true;
+  if (/(?:不考|不涉及|不讨论|排除|无需计算).{0,8}(?:欧姆定律|串联|栈|需求价格弹性|命中率|平均访存时间)|(?:欧姆定律|串联电路|栈操作|需求价格弹性|命中率).{0,5}(?:不考|除外)/.test(t)) return true;
+  if (/栈/.test(t) && /队列|双栈|两[个只]?栈|共享栈|栈满|栈容量|溢出|先进先出|(?:非|不(?:是|按|满足|遵循|符合)?)后进先出/.test(t)) return true;
+  if (/需求价格弹性/.test(t) && /中点|弧弹性|点弹性|微分|导数|带符号|保留符号|价格(?:不变|(?:变化|变动)(?:率|幅度)?\s*(?:为|=|是)?\s*(?:零|0(?![\d.])))/.test(t)) return true;
+  if (/欧姆定律|U\s*=\s*I\s*[·×*]?\s*R\b|串联/i.test(t) &&
+      /欧姆接触|微分形式|自由电子|电导率|电流密度|魏德曼|欧姆定律的解释|微观|非线性|交流|并联|电容|电感|二极管|三极管|晶体管|非纯电阻|闭合电路欧姆定律/.test(t)) return true;
   if (/打印/.test(t) && /抢占|优先级|并行打印|轮转|(?:多|两|[二三四五六七八九十]|[2-9]|\d{2,})\s*台/.test(t)) return true;
   if (/(?:不考|不涉及|不讨论|排除).{0,8}(?:NFA|确定化|FIRST|FOLLOW|假脱机|SPOOLING)|(?:NFA|FIRST|FOLLOW|确定化).{0,4}(?:不考|除外)/i.test(t)) return true;
   if (/(?:只需|只求|仅需|只考).{0,6}(?:最小化|消除左递归)|(?:DFA|确定有限自动机).{0,6}(?:转为|转换为|改为|转成|转|→)\s*(?:NFA|非确定)/i.test(t)) return true;
@@ -155,8 +164,8 @@ export function unsupported(t) {
     return true;
   if (!/cache|高速缓[冲存]/i.test(t)) return false;
   return (
-    /按字编址|多级|两级|二级缓存|缺少条件|条件不足|无法确定/.test(t) ||
-    (/(?:组|全)相联/.test(t) && !/判断|是否|哪种映射|映射方式/.test(t))
+    /按字编址|多级|两级|二级|三级|\bL[23]\b|并行(?:访存|访问|查询)|(?:浏览器|软件|网页|数据库|HTTP|Redis)\s*(?:的)?(?:缓存|Cache)|是否命中|判断.{0,8}命中情况|替换算法|访问总(?:次数|数)(?:为|=)0(?!\d)/i.test(t) ||
+    (/(?:组|全)相联/.test(t) && !mappingTask(t))
   );
 }
 function grammar(i, table) {

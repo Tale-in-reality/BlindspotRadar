@@ -86,7 +86,7 @@ function read(id) {
         "null",
     ),
   );
-  if (course && course.studySchema < 8) {
+  if (course && course.studySchema < 9) {
     if (course.studySchema < 5 || (course.studySchema < 7 && course.files.some(f=>f.results?.some(r=>r.question?.partial || r.question?.missing?.length)))) rebuild(course);
     else {
       // Recheck cached methods without reparsing or renumbering existing pages.
@@ -104,7 +104,7 @@ function read(id) {
       }
     }
     refreshPlan(course);
-    course.studySchema = 8;
+    course.studySchema = 9;
   }
   return course;
 }
@@ -308,7 +308,7 @@ async function upload(r) {
     : {
         id: randomUUID(),
         version: 0,
-        studySchema: 8,
+        studySchema: 9,
         name,
         scope,
         start,
@@ -698,7 +698,7 @@ async function update(c, b) {
           lesson.stage === "practice" &&
           topicInfo(c, c.pages[id]).id === topicInfo(c, p).id
         )
-          if (!lesson.session.hintUsed) requestHelp(lesson, { action: "hint" });
+          if (!lesson.session.hintUsed) requestHelp(lesson, { action: "hint" }, c);
       }
       break;
     case "paperSource": {
@@ -721,7 +721,7 @@ async function update(c, b) {
       break;
     case "solution":
     case "hint":
-      requestHelp(L, b);
+      requestHelp(L, b, c);
       break;
     case "answer": {
       const topic = submit(c, L, b);
@@ -756,7 +756,7 @@ async function update(c, b) {
       break;
     case "review":
       if (!L) throw Error("请先选择课堂");
-      if (L.stage === "practice") requestHelp(L, b);
+      if (L.stage === "practice") requestHelp(L, b, c);
       if (L.stage === "result") {
         L.index++;
         delete L.result;

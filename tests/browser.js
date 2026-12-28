@@ -61,6 +61,9 @@ try {
   await click("开始第一节");
   await see("直接映射：把地址拆成三段");
   console.log("first lesson (ms):", Date.now() - startAt);
+  await p.getByText("什么时候用，第一步做什么", { exact:true }).click();
+  await see("按字节编址的直接映射");
+  await see("指数就是偏移位数");
   await click("独立做一道新题");
   async function answer(vals) {
     await see("标记位");

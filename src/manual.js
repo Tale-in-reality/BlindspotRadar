@@ -51,10 +51,10 @@ export function manual(c) {
       "## " + (sections.length + 1) + ". " + name + " · " + ability,
       "**适用条件**　" + (card?.use || lesson.points.at(-1)),
       "**读题**　" + (card?.inputs || lesson.intro),
-      "**第一步**　" + first,
+      "**第一步**　" + (card?.steps[0] || first),
       ...(card
         ? [
-            card.steps.map((s, i) => i + 1 + ". " + s).join("\n"),
+            card.steps.slice(1).map((s, i) => "**第 " + (i + 2) + " 步**　" + s).join("\n\n"),
             "**自检**　" + card.check,
           ]
         : []),

@@ -757,6 +757,20 @@ try {
   assert.equal(v6.lesson,null);
   assert.deepEqual(v6.pages.map(x=>x.text),v5.pages.map(x=>x.text));
   assert.equal(v6.history.length,v5.history.length);
+  await stop();
+  const db8 = new DatabaseSync(dir+"/study.sqlite");
+  v5.studySchema=8;
+  staleMethod.text="自由电子论对欧姆定律的解释";
+  v5.lessons[staleMethod.id]={...local({text:"欧姆定律"}),stage:"lesson",index:0};
+  db8.prepare("UPDATE courses SET content=? WHERE id=?").run(JSON.stringify(v5),before.id);
+  db8.close();
+  await start();
+  const v9=await (await fetch(base+"/api/course?id="+before.id)).json();
+  assert.equal(v9.active,null);
+  assert.equal(v9.lesson,null);
+  assert.deepEqual(v9.pages.map(x=>x.text),v5.pages.map(x=>x.text));
+  assert.equal(v9.history.length,v5.history.length);
+  console.log("PASS 版本 8 误配课堂失效，原段和历史保留");
   await p.setViewportSize({ width: 390, height: 844 });
   await fits();
   console.log(
