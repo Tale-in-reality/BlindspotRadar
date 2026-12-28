@@ -188,6 +188,33 @@ function groundedLesson(c, rows, lesson, blocked) {
   )
     return out;
 }
+// Preserve only citations that can be located again in the current chunk.
+function citations(c, rows, notes, blocked) {
+  if (!notes?.length) return [];
+  const raw = rows.map((r) => c.pages[r.id].text).join("\n");
+  const refs = [];
+  for (const [i, note] of notes.entries()) {
+    const start = Math.max(0, i * 2200 - 60);
+    const offset = raw.indexOf(note.quote, start);
+    if (
+      offset < 0 ||
+      offset + note.quote.length > (i + 1) * 2200 ||
+      blocked(note.quote) ||
+      matches(note.quote).length
+    )
+      continue;
+    let pos = 0;
+    const ids = [];
+    for (const r of rows) {
+      const end = pos + c.pages[r.id].text.length;
+      if (end > offset && pos < offset + note.quote.length) ids.push(r.id);
+      pos = end + 1;
+    }
+    if (ids.length) refs.push({ chunk: i + 1, ids, quote: note.quote });
+  }
+  return refs;
+}
+
 export function syllabus(c, blocked) {
   if (!c.groups.length) return;
   const files = new Map(
@@ -328,6 +355,12 @@ export function syllabus(c, blocked) {
         chars,
         chunks,
         done: notes.length,
+        citations: citations(
+          c,
+          rows,
+          notes.length ? notes : lesson?.citations,
+          blocked,
+        ),
         rows,
         bridge: prev?.title || earlier?.rows.at(-1)?.title,
         recap: recap.map((r) => ({
@@ -428,6 +461,8 @@ export async function writeSection(c, key, blocked, deep = false) {
         !note.summary.trim() ||
         note.summary.length > 240 ||
         typeof note.quote !== "string" ||
+        note.quote.length > 80 ||
+        matches(note.quote).length ||
         note.quote.trim().length < Math.min(6, fragment.trim().length) ||
         !fragment.includes(note.quote) ||
         blocked(JSON.stringify(note)) ||
@@ -485,7 +520,10 @@ export async function writeSection(c, key, blocked, deep = false) {
   );
   const safe = groundedLesson(c, section.rows, lesson, blocked);
   if (!safe) throw Error("结果与保留题重叠");
-  if (deep) safe.deep = true;
+  if (deep) {
+    safe.deep = true;
+    if (notes.length) safe.citations = notes.map(({ quote }) => ({ quote }));
+    delete c.readNotes[key];
+  }
   c.reader[key] = safe;
-  delete c.readNotes[key];
 }

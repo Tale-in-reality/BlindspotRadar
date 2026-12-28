@@ -284,6 +284,7 @@ function readerView() {
  ${s.ambiguous?.length ? "<p>定义有分歧，暂不自动引用：" + h(s.ambiguous.join("、")) + "</p>" : ""}
  ${s.background.map((d) => `<p>前置术语 · ${h(d.quote)}</p>${ref(c.pages[d.id])}`).join("")}
  ${l ? `<small>AI 串讲 · ${l.deep ? "分块精读版" : "基于每段前 350 字"}，请对照下方资料</small><h2>${h(l.goal)}</h2><p>${h(l.basics)}</p><h3>从原理到步骤</h3><p>${h(l.steps)}</p><h3>跟做示例</h3><p>${h(l.example)}</p><aside class="tip">${h(l.pitfall)}</aside>` : "<h3>本节原文导学</h3>"}
+ ${s.citations?.length ? `<details><summary>核对精读引文 · 本节 ${s.citations.length}/${s.chunks} 块</summary><p>每块列出一处可定位摘录。请对照原文检查遗漏和解释。</p>${s.citations.map((q) => `<blockquote>第 ${q.chunk} 块 · ${h(q.quote)}${q.ids.map(id => ref(c.pages[id])).join("")}</blockquote>`).join("")}</details>` : ""}
  ${s.rows.map((r) => `<h3>${["概念", "理解", "示例", "练习"][r.rank]} · ${h(r.title)}</h3><p>${h(r.excerpt)}</p>${ref(c.pages[r.id])}${btn("追问与自测", "tutor", r.id, "link")}`).join("")}
  <h3>合上资料，试着回答</h3><p>${h(l?.recall || "用自己的话解释「" + s.rows[0].title + "」，再举一个能用它解决的问题。")}</p>
  <div class="row">${index ? btn("上一节", "readPart", index - 1, "ghost") : ""}${index + 1 < sections.length ? btn("下一节", "readPart", index + 1) : btn("查看盲区", "radar")}</div></article>
@@ -350,7 +351,7 @@ async function readerAction(a, id) {
       throw Error(
         "教材在本批第 " +
           (i + 1) +
-          " 次请求停止，之前已保存，重新生成会跳过已完成节。" +
+          " 次请求停止，之前已保存，刷新后可从未完成的分块或小节继续。" +
           e.message,
       );
     }

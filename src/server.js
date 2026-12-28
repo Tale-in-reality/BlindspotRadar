@@ -318,6 +318,18 @@ async function upload(r) {
   const topics = commit(c, true);
   return view(c, form.get("library") === "1", topics);
 }
+// Two tabs can submit the same version before the first model call commits.
+const writing = new Set();
+async function writeOnce(c, b) {
+  if (writing.has(c.id))
+    throw Error("本课正在编写教材，请等待本次完成后刷新，避免重复请求");
+  writing.add(c.id);
+  try {
+    return await update(c, b);
+  } finally {
+    writing.delete(c.id);
+  }
+}
 async function update(c, b) {
   if (b.action === "knowledge") {
     if (c.lab || c.lessons[c.active]?.stage === "practice")
@@ -954,7 +966,7 @@ createServer(async (r, s) => {
         if (!c || c.version !== b.version)
           throw Error("进度已变化，请刷新页面");
         if(r.headers["x-provider"]&&r.headers["x-provider"]!==providerStatus().epoch)throw Error("模型已切换，请刷新页面");
-        return json(await update(c, b));
+        return json(await (b.action === "writeSection" ? writeOnce(c, b) : update(c, b)));
       }
     }
     json({ error: "未找到" }, 404);

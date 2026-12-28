@@ -18,9 +18,13 @@ const item = (site, date) => ({
   date,
   summary: "实验课程" + site,
   content:
-    "实验课程" +
-    site +
-    "的学习目标包括理解抽象思想、推理过程并且通过独立练习应用方法。",
+    site === "b.org"
+      ? "实验课程应先熟悉仪器的操作方法和注意事项，确保所有测量结果都注明单位和精度。"
+      : site === "c.org"
+        ? "实验课程记录包括原始数据表、结果的不确定度估算，还需给出对照组和误差分析。"
+        : "实验课程" +
+          site +
+          "的学习目标包括理解抽象思想、推理过程并且通过独立练习应用方法。",
 });
 test("时效过滤、日期异常、同站去重及静态资料保留", () => {
   const rows = [
@@ -63,7 +67,10 @@ test("自动分配仅显式启用，伪造网页引文不发布", async (t) => {
     const b = JSON.parse(opts.body);
     if (url.endsWith("search"))
       return Response.json({
-        results: [item("a.edu", null), { ...item("b.org", null), rerank_score: 2 }],
+        results: [
+          item("a.edu", null),
+          { ...item("b.org", null), rerank_score: 2 },
+        ],
       });
     models.push(b.model);
     return Response.json({
@@ -71,6 +78,7 @@ test("自动分配仅显式启用，伪造网页引文不发布", async (t) => {
         {
           message: {
             content: JSON.stringify({
+              verdict: "agree",
               lesson: "结论",
               boundary: "条件",
               quote1: "完全无依据的第一段虚构文字",

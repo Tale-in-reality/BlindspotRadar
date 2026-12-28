@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/start.js",
     "test": "node --test tests/*.test.js",
+    "test:reader": "node tests/reader-ui.js",
     "test:ui": "node tests/browser.js",
     "test:phase2": "node tests/phase2.js",
     "test:slides": "node tests/slides-ui.js",

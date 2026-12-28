@@ -95,6 +95,10 @@ function downloadBook() {
       if (s.lesson) {
         for (const [k, label] of Object.entries(labels))
           rows.push("**" + label + "** · " + s.lesson[k]);
+        if (s.lesson.deep) for (const q of s.citations ?? []) {
+          const sources = q.ids.map(id => c.pages[id].name + " · " + c.pages[id].loc);
+          rows.push("- 第 " + q.chunk + " 块引文（" + sources.join("、") + "） “" + q.quote + "”");
+        }
       } else rows.push("尚未精讲");
       for (const r of s.rows) {
         const p = c.pages[r.id];
@@ -245,6 +249,8 @@ async function cloudAction(a) {
       teach: a === "webTutor",
     });
     out.innerHTML = `<p>检索日 ${h(r.checked)} · ${r.strict ? "近90天，排除无日期结果" : "基础知识允许旧资料，未知日期需核实"} · 日期由搜索服务提供，非真实性认证。</p>
+    ${r.copies ? "<p>已合并疑似转载或重复片段 " + h(r.copies) + " 条。</p>" : ""}
+    ${r.conflict ? `<article><h3>请核对来源 · ${h(r.conflict.reason)}</h3>${r.conflict.quotes.map(q=>`<blockquote><a href="${h(q.url)}" target="_blank" rel="noopener noreferrer">${h(q.site)}</a> · ${h(q.text)}</blockquote>`).join("")}</article>` : ""}
     ${r.lesson ? `<article><h3>外部补讲 · 双站引文已定位，结论仍需核对</h3><p>${h(r.lesson.text)}</p><p>${h(r.lesson.boundary)}</p>${r.lesson.quotes.map((x) => `<blockquote>${h(x.site)} · ${h(x.text)}</blockquote>`).join("")}</article>` : h(r.note)}
     ${r.hits.map((x) => `<article><a href="${h(x.url)}" target="_blank" rel="noopener noreferrer">${h(x.title)}</a><small>${h(x.site)} · ${h(x.date || "日期未知")} · ${x.hasText ? "有网页片段" : "仅摘要"}</small><p>${h(x.summary)}</p></article>`).join("") || "无符合日期和来源条件的结果，不使用过期内容替代。"}`;
   } else {

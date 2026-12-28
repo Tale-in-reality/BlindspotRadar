@@ -115,6 +115,44 @@ export function resolve(
   return found;
 }
 
+// Keep boundaries between Latin words. Spaces inserted inside Chinese slide
+// text should not break a search, but "in" must never match "inductor".
+const normalize = (s) =>
+  s
+    .normalize("NFKC")
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/gu, " ")
+    .replace(/(?<=\p{Script=Han}) | (?=\p{Script=Han})/gu, "");
+const latin = (s) => /[a-z0-9_]/.test(s);
+function contains(text, term) {
+  for (let i = text.indexOf(term); i >= 0; i = text.indexOf(term, i + 1)) {
+    if (
+      (!latin(term[0]) || !i || !latin(text[i - 1])) &&
+      (!latin(term.at(-1)) ||
+        i + term.length === text.length ||
+        !latin(text[i + term.length]))
+    )
+      return true;
+  }
+  return false;
+}
+const commonWords = new Set(
+  "a an the where how what why which when this these is are was be does do on at in of for to with from by and or into about explain can as it that 有什 么是 怎样 哪些 介绍 需要 关系 中的 是什 能否".split(
+    " ",
+  ),
+);
+function indexTerms(s) {
+  const result = new Set();
+  for (const word of tokens(s)) {
+    if (commonWords.has(word)) continue;
+    result.add(word);
+    if (/^[a-z]{4,}s$/.test(word) && !/(ss|us|is)$/.test(word))
+      result.add(word.slice(0, -1));
+  }
+  return result;
+}
+
 // Versioned lexical index: no embedding uploads. Rebuild after any course edit.
 let cache;
 export function searchCourse(c, query, blocked) {
@@ -124,7 +162,7 @@ export function searchCourse(c, query, blocked) {
     query.length > 160
   )
     throw Error("请输入 2–160 字的课程知识点");
-  const clean = (s) => s.normalize("NFKC").toLowerCase().replace(/\s/g, "");
+  const clean = normalize;
   const visible = c.pages.filter((page) => eligible(c, page, blocked));
   const key = hash(
     c.id,
@@ -139,24 +177,38 @@ export function searchCourse(c, query, blocked) {
       if (!aliases.has(a)) aliases.set(a, new Set());
       aliases.get(a).add(b);
     };
-    let size = 0;
+    let size = 0,
+      clipped = false;
     for (const page of visible) {
+      if (page.text.length > 12000) clipped = true;
       for (const [quote] of page.text
         .slice(0, 12000)
         .matchAll(/[^。；！？\n\r]{4,240}/gu)) {
         if (size >= 3000000 || rows.length >= 40000) break;
-        if (/参考答案|正确答案|我的答案|得分/.test(quote)) continue;
+        if (/参考答案|正确答案|我的答案|得分/.test(quote) || blocked(quote))
+          continue;
         const norm = clean(quote);
+        if (norm.length < 2) continue;
         for (const m of norm.matchAll(
-          /([\p{Script=Han}]{2,14}|[a-z][a-z0-9-]{1,18})(?:简称为?|又称为?|或称为?|也称为?|别名[:：]?|\()([a-z][a-z0-9-]{1,18}|[\p{Script=Han}]{2,12})(?=\)|[，,。；]|$)/gu,
+          /([\p{Script=Han}]{2,14}|(?<![a-z0-9-])[a-z][a-z0-9-]{1,18}) *(?:简称为?|又称为?|或称为?|也称为?|别名[:：]?|\() *([a-z][a-z0-9-]{1,18}|[\p{Script=Han}]{2,12})(?=\)|[，,。；]|$)/gu,
         )) {
+          // Parentheses after an entire phrase often translate the phrase,
+          // not the last word. Do not import coordinations as a single alias.
+          if (
+            commonWords.has(m[1]) ||
+            commonWords.has(m[2]) ||
+            /[和与及或]/.test(m[1]) ||
+            (m[0].includes("(") && /[a-z] $/.test(norm.slice(0, m.index)))
+          )
+            continue;
           link(m[1], m[2]);
           link(m[2], m[1]);
         }
         size += quote.length;
         const id = rows.length;
-        rows.push({ id: page.id, quote, norm });
-        for (const term of tokens(norm)) {
+        const terms = indexTerms(norm);
+        rows.push({ id: page.id, quote, norm, size: terms.size });
+        for (const term of terms) {
           if (!postings.has(term)) postings.set(term, []);
           postings.get(term).push(id);
         }
@@ -167,7 +219,7 @@ export function searchCourse(c, query, blocked) {
       rows,
       postings,
       aliases,
-      truncated: size >= 3000000 || rows.length >= 40000,
+      truncated: clipped || size >= 3000000 || rows.length >= 40000,
     };
   }
   const { rows, postings, truncated } = cache;
@@ -175,11 +227,17 @@ export function searchCourse(c, query, blocked) {
     needle = clean(query);
   const expanded = new Set();
   for (const [name, variants] of cache.aliases) {
-    if (variants.size === 1 && needle.includes(name) && expanded.size < 6)
-      expanded.add([...variants][0]);
+    const [other] = variants;
+    if (
+      variants.size === 1 &&
+      cache.aliases.get(other)?.size === 1 &&
+      contains(needle, name) &&
+      expanded.size < 6
+    )
+      expanded.add(other);
   }
   // Sparse term vectors: add cosine similarity and only expand explicit aliases.
-  const terms = tokens([needle, ...expanded].join(" "));
+  const terms = indexTerms(needle);
   const norms = new Map();
   for (const term of terms) {
     const hits = postings.get(term) || [];
@@ -191,31 +249,58 @@ export function searchCourse(c, query, blocked) {
       );
     }
   }
-  const seen = new Set(),
-    hits = [];
+  const hits = [];
+  const variants = [...expanded];
   for (const [id, row] of rows.entries()) {
-    const exact = row.norm.includes(needle);
-    const alias = [...expanded].find((x) => row.norm.includes(x));
+    const exact = contains(row.norm, needle);
+    const alias = variants.find((x) => contains(row.norm, x));
     if (!exact && !alias && !scores.has(id)) continue;
     const cosine =
-      (norms.get(id) || 0) /
-      Math.sqrt(Math.max(1, terms.size * tokens(row.norm).size));
-    if (seen.has(row.norm)) continue;
-    seen.add(row.norm);
+      (norms.get(id) || 0) / Math.sqrt(Math.max(1, terms.size * row.size));
+
     hits.push({
       id: row.id,
       quote: row.quote,
       exact,
       alias,
       score:
-        (exact ? 10000 : alias ? 1000 : 0) +
+        (exact ? 10000 : alias ? (terms.size <= 3 ? 12 : 3) : 0) +
         cosine * 8 +
         (scores.get(id) || 0) / Math.sqrt(1 + row.norm.length / 100),
     });
   }
+  // A single slide can contain several complementary short lines. Reward
+  // distinct matched terms on that page, never repeated copies of one word.
+  const support = new Map();
+  for (const term of terms) {
+    const ids = new Set((postings.get(term) || []).map((i) => rows[i].id));
+    if (!ids.size) continue;
+    const weight = Math.log(1 + visible.length / ids.size);
+    for (const id of ids) support.set(id, (support.get(id) || 0) + weight);
+  }
+  for (const hit of hits) hit.score += (support.get(hit.id) || 0) * 0.6;
+  const distinct = new Map(),
+    pages = new Set();
+  hits.sort((a, b) => b.score - a.score);
+  const bestRelated = hits.find((h) => !h.exact)?.score ?? 0;
+  for (const diversify of [true, false]) {
+    for (const hit of hits) {
+      if (distinct.size === 8) break;
+      if (
+        diversify &&
+        !hit.exact &&
+        (pages.has(hit.id) || hit.score < bestRelated * 0.55)
+      )
+        continue;
+      const line = clean(hit.quote);
+      if (distinct.has(line) || blocked(hit.quote)) continue;
+      distinct.set(line, hit);
+      pages.add(hit.id);
+    }
+  }
   return {
     count: rows.length,
     truncated,
-    hits: hits.sort((a, b) => b.score - a.score).slice(0, 8),
+    hits: [...distinct.values()],
   };
 }
