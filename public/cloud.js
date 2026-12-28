@@ -279,7 +279,7 @@ async function cloudAction(a) {
       (data.hits
         .map(
           (r) =>
-            `<article><b>${r.exact ? "原词命中" : r.alias ? "别名：" + h(r.alias) : "相关线索"} · ${src(c.pages[r.id])}</b><p>${h(r.quote)}</p>${ref(c.pages[r.id])}${btn("进入学习", "tutor", r.id, "link")}</article>`,
+            `<article><b>${r.exact ? "原词命中" : r.alias ? "别名：" + h(r.alias) : "相关线索"} · ${src(c.pages[r.id])}</b><p>${h(r.quote)}</p>${ref(c.pages[r.id])}${r.also?.length?`<details class="also-quoted"><summary>同一引文的其他出处 · ${r.also.length} 处</summary>${r.also.map(id=>ref(c.pages[id])).join("")}</details>`:""}${btn("进入学习", "tutor", r.id, "link")}</article>`,
         )
         .join("") || "未找到可用资料");
   }

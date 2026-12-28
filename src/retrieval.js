@@ -144,30 +144,157 @@ const commonWords = new Set(
 );
 function indexTerms(s) {
   const result = new Set();
+  // A PDF may separate the initial letter of a hyphenated adjective. Match
+  // that form as a phrase without manufacturing a literal or an acronym.
+  const phraseText = s
+    .replace(/\b([a-z]) ([a-z]{3,}) *- *(?=[a-z]{2,}\b)/g, "$1$2 ")
+    .replace(/([a-z]) *- *(?=[a-z])/g, "$1 ");
   for (const word of tokens(s)) {
     if (commonWords.has(word)) continue;
     result.add(word);
     if (/^[a-z]{4,}s$/.test(word) && !/(ss|us|is)$/.test(word))
       result.add(word.slice(0, -1));
   }
+  // Preserve the association between adjacent English terms. Bag-of-words
+  // matches on "types" or "main" alone otherwise outrank the requested topic.
+  for (const m of phraseText.matchAll(
+    /(?:^|[^a-z0-9_])([a-z][a-z0-9_]{1,30})(?= +([a-z][a-z0-9_]{1,30})(?![a-z0-9_]))/g,
+  )) {
+    if (!commonWords.has(m[1]) && !commonWords.has(m[2]))
+      result.add(m[1] + " " + m[2]);
+  }
   return result;
 }
 
 // Versioned lexical index: no embedding uploads. Rebuild after any course edit.
 let cache;
-// Recover physically wrapped PDF lines without manufacturing a quotation.
-// Keep the ranking fragment and expand only within its own source sentence.
-function completeQuote(text, start, quote, blocked) {
-  const stop=/[。；！？]/u;
-  let a=start, b=start+quote.length;
-  while(a>0 && !stop.test(text[a-1]) && b-a<240) a--;
-  while(b<text.length && !stop.test(text[b]) && b-a<240) b++;
-  const candidate=text.slice(a,b).trim();
-  if(!/[\r\n]/.test(candidate) || !candidate.includes(quote.trim()) ||
-    /参考答案|正确答案|我的答案|得分/.test(candidate) ||
-    blocked(candidate) || candidate.split(/\r?\n/).some(line=>blocked(line.trim())))
-    return quote;
-  return candidate;
+// Expand a match only to contiguous source text. Never skip over an answer
+// marker, a blank paragraph, or a sentence hidden by the reserve filter.
+const sensitive =
+  /参考答案|正确答案|我的答案|得分|标准答案|答案解析|(?:^|\n)答案[:：]/;
+function answerLine(text) {
+  return sensitive.test(text.normalize("NFKC").replace(/[ \t\u3000]/g, ""));
+}
+function completeQuote(text, start, quote, blocked, terms, needle) {
+  const end = start + quote.length;
+  const stop = /[。；！？]/u;
+  const left = (from, limit) => {
+    while (from > 0 && from > limit && !stop.test(text[from - 1])) from--;
+    return from;
+  };
+  const right = (from, limit) => {
+    while (from < text.length && from < limit && !stop.test(text[from])) from++;
+    return from;
+  };
+  const safe = (s) =>
+    !answerLine(s) &&
+    !blocked(s) &&
+    !s
+      .split(/[\r\n。；！？]/u)
+      .some((line) => line.trim() && blocked(line.trim()));
+  // Share the budget between the heading and the following explanation.
+  // Spend unused space on the other side without losing the actual match.
+  let a = left(start, start - Math.floor((240 - quote.length) / 2)),
+    b = right(end, a + 240);
+  a = left(a, b - 240);
+  const wrapped = text.slice(a, b);
+  if (/\n\s*\n/.test(wrapped) || !safe(wrapped))
+    return { value: quote, offset: 0 };
+  // On lecture slides, a heading or a short statement can be separated from
+  // its definition by punctuation. Only include complementary nearby text.
+  const evidence = normalize(wrapped);
+  const covered = new Set(indexTerms(evidence));
+  const options = [];
+  if (a > 1 && /[。；]/.test(text[a - 1]))
+    options.push([left(a - 1, b - 240), b]);
+  if (b < text.length - 1 && /[。；]/.test(text[b]))
+    options.push([a, right(b + 1, a + 240)]);
+  const neighbors = [];
+  for (const [from, to] of options) {
+    const extra = text.slice(from < a ? from : b, from < a ? a : to);
+    const next = normalize(extra);
+    if (
+      !next ||
+      /\n\s*\n/.test(text.slice(from, to)) ||
+      !safe(text.slice(from, to))
+    )
+      continue;
+    const words = indexTerms(next);
+    const gain = [...terms].filter(
+      (t) => !covered.has(t) && words.has(t),
+    ).length;
+    const continuity = /^(?:这|因此|所以|其中|即|二是|由此|从而|故|可见)/.test(
+      from < a ? evidence : next,
+    );
+    // A preceding glossary definition can explain a term that the matching
+    // sentence merely mentions. Prefer it over unrelated slide text.
+    const definition = extra.split(/\r?\n/).some((line) => {
+      const head = normalize(line).match(
+        /^([\p{Script=Han}a-z0-9_]{2,16}):/u,
+      )?.[1];
+      return head && contains(needle, head) && contains(evidence, head);
+    });
+    if (
+      gain ||
+      definition ||
+      continuity ||
+      extra.startsWith("；") ||
+      extra.endsWith("；")
+    )
+      neighbors.push({ from, to, gain: gain + (definition ? 4 : 0) });
+  }
+  for (const { from, to } of neighbors.sort((x, y) => y.gain - x.gain)) {
+    const lo = Math.min(a, from),
+      hi = Math.max(b, to);
+    if (hi - lo <= 240 && safe(text.slice(lo, hi))) {
+      a = lo;
+      b = hi;
+    }
+  }
+  const raw = text.slice(a, b);
+  return {
+    value: raw.trim(),
+    offset: start - a - (raw.length - raw.trimStart().length),
+  };
+}
+
+function queryIntent(needle) {
+  const definition = /定义|含义|什么意思|什么是|是指|叫什么|依据什么|概念/.test(
+    needle,
+  );
+  const list = /分类|哪些|哪几|分为|种类|类型|几种/.test(needle);
+  const codes = [
+    ...needle.matchAll(/(?<![a-z0-9_])[a-z][a-z0-9_]{1,9}(?![a-z0-9_])/g),
+  ]
+    .map((m) => m[0])
+    .filter((s) => !commonWords.has(s));
+  const filenames = [
+    ...needle.matchAll(
+      /(?<![a-z0-9_])[a-z][a-z0-9_-]{1,40}\.[a-z]{1,6}(?![a-z0-9_])/g,
+    ),
+  ].map((m) => m[0]);
+  return (text, n) => {
+    const defined = text.match(/^([\p{Script=Han}a-z0-9_]{2,16}):/u)?.[1];
+    let boost =
+      defined && needle.startsWith(defined) && contains(needle, defined)
+        ? 6
+        : 0;
+    if (filenames.some((name) => contains(text, name))) boost += 36;
+    if (n >= 2 || (n === 1 && codes.some((code) => contains(text, code)))) {
+      if (
+        definition &&
+        /指的是|是指|称为|指[的在]|定义为|(?:是|即)通过|叫做|是由|是将/.test(
+          text,
+        )
+      )
+        boost += 8;
+      if (list && /分为|分成|主要有|包括|可分|种类|类型|一是/.test(text))
+        boost += 7;
+      if (codes.length && codes.some((code) => contains(text, code)))
+        boost += 3;
+    }
+    return boost;
+  };
 }
 
 export function searchCourse(c, query, blocked) {
@@ -196,13 +323,23 @@ export function searchCourse(c, query, blocked) {
       clipped = false;
     for (const page of visible) {
       if (page.text.length > 12000) clipped = true;
-      for (const match of page.text
-        .slice(0, 12000)
-        .matchAll(/[^。；！？\n\r]{4,240}/gu)) {
-        const quote=match[0];
+      const content = page.text.slice(0, 12000);
+      let suppressedUntil = 0;
+      for (const match of content.matchAll(/[^。；！？\n\r]{1,240}/gu)) {
+        const quote = match[0];
         if (size >= 3000000 || rows.length >= 40000) break;
-        if (/参考答案|正确答案|我的答案|得分/.test(quote) || blocked(quote))
+        if (match.index < suppressedUntil) continue;
+        if (answerLine(quote)) {
+          // A PDF line break after an answer label does not end its text.
+          const tail = content.slice(match.index + quote.length);
+          const boundary = tail.search(/[。；！？]|\n\s*\n/);
+          suppressedUntil =
+            boundary < 0
+              ? content.length
+              : match.index + quote.length + boundary;
           continue;
+        }
+        if (quote.length < 4 || blocked(quote)) continue;
         const norm = clean(quote);
         if (norm.length < 2) continue;
         for (const m of norm.matchAll(
@@ -223,7 +360,13 @@ export function searchCourse(c, query, blocked) {
         size += quote.length;
         const id = rows.length;
         const terms = indexTerms(norm);
-        rows.push({ id: page.id, quote, norm, size: terms.size, start:match.index });
+        rows.push({
+          id: page.id,
+          quote,
+          norm,
+          size: terms.size,
+          start: match.index,
+        });
         for (const term of terms) {
           if (!postings.has(term)) postings.set(term, []);
           postings.get(term).push(id);
@@ -254,6 +397,7 @@ export function searchCourse(c, query, blocked) {
   }
   // Sparse term vectors: add cosine similarity and only expand explicit aliases.
   const terms = indexTerms(needle);
+  const intent = queryIntent(needle);
   const norms = new Map();
   for (const term of terms) {
     const hits = postings.get(term) || [];
@@ -282,6 +426,7 @@ export function searchCourse(c, query, blocked) {
       alias,
       score:
         (exact ? 10000 : alias ? (terms.size <= 3 ? 12 : 3) : 0) +
+        intent(row.norm, norms.get(id) || 0) +
         cosine * 8 +
         (scores.get(id) || 0) / Math.sqrt(1 + row.norm.length / 100),
     });
@@ -296,7 +441,8 @@ export function searchCourse(c, query, blocked) {
     for (const id of ids) support.set(id, (support.get(id) || 0) + weight);
   }
   for (const hit of hits) hit.score += (support.get(hit.id) || 0) * 0.6;
-  const texts=new Map(visible.map(p=>[p.id,p.text.slice(0,12000)]));
+  const texts = new Map(visible.map((p) => [p.id, p.text.slice(0, 12000)]));
+  const matchesByLine = new Map();
   const distinct = new Map(),
     pages = new Set();
   hits.sort((a, b) => b.score - a.score);
@@ -311,12 +457,42 @@ export function searchCourse(c, query, blocked) {
       )
         continue;
       if (blocked(hit.quote)) continue;
-      const {start,...item}=hit;
-      item.quote=completeQuote(texts.get(hit.id),start,hit.quote,blocked);
+      const { start, ...item } = hit;
+      const { value, offset } = completeQuote(
+        texts.get(hit.id),
+        start,
+        hit.quote,
+        blocked,
+        terms,
+        needle,
+      );
+      item.quote = value;
       const line = clean(item.quote);
       if (distinct.has(line)) continue;
+      // Preserve alternative locations for identical evidence without
+      // counting reprints as additional independent search results.
+      if (item.quote.length >= 8) {
+        if (!matchesByLine.has(hit.quote)) matchesByLine.set(hit.quote, []);
+        matchesByLine.get(hit.quote).push({ item, delta: offset });
+      }
       distinct.set(line, item);
       pages.add(hit.id);
+    }
+  }
+  for (const hit of hits) {
+    for (const { item, delta } of matchesByLine.get(hit.quote) || []) {
+      if (
+        hit.id === item.id ||
+        item.also?.includes(hit.id) ||
+        item.also?.length >= 4
+      )
+        continue;
+      if (
+        hit.start >= delta &&
+        texts.get(hit.id).startsWith(item.quote, hit.start - delta)
+      ) {
+        (item.also ??= []).push(hit.id);
+      }
     }
   }
   return {

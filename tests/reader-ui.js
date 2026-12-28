@@ -117,6 +117,35 @@ try {
     readFileSync(await dl.path(), "utf8"),
     /第 2 块引文.*核对末段观测值/,
   );
+  const same = new FormData();
+  same.set("name", "重复引文");
+  for (const title of ["甲", "乙"])
+    same.append(
+      "files",
+      new Blob(["第1章 资料" + title + "。定时采样需要确认采样时钟和精度。"]),
+      title + "课件.txt",
+    );
+  const two = await (
+    await fetch(base + "/api/upload", { method: "POST", body: same })
+  ).json();
+  const saved = await fetch(base + "/api/action", {
+    method: "POST",
+    body: JSON.stringify({
+      course: two.id,
+      version: two.version,
+      action: "confirm",
+      ids: two.pages.map((p) => p.id),
+    }),
+  });
+  assert(saved.ok);
+  await p.goto(base + "/?id=" + two.id);
+  await click("整章复习");
+  await p.fill("#knowledgeQuery", "定时采样");
+  await click("查本课资料");
+  const links = p.locator(".also-quoted");
+  await links.locator(":scope > summary").click();
+  await links.locator("summary[data-source]").click();
+  assert.match(await links.locator("pre").textContent(), /采样时钟和精度/);
   assert.equal(calls, 4);
   assert.deepEqual(errors, []);
   console.log("PASS 本课查词、429 后刷新、分块恢复、回看原文和 Markdown 引文");
