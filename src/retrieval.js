@@ -155,6 +155,21 @@ function indexTerms(s) {
 
 // Versioned lexical index: no embedding uploads. Rebuild after any course edit.
 let cache;
+// Recover physically wrapped PDF lines without manufacturing a quotation.
+// Keep the ranking fragment and expand only within its own source sentence.
+function completeQuote(text, start, quote, blocked) {
+  const stop=/[。；！？]/u;
+  let a=start, b=start+quote.length;
+  while(a>0 && !stop.test(text[a-1]) && b-a<240) a--;
+  while(b<text.length && !stop.test(text[b]) && b-a<240) b++;
+  const candidate=text.slice(a,b).trim();
+  if(!/[\r\n]/.test(candidate) || !candidate.includes(quote.trim()) ||
+    /参考答案|正确答案|我的答案|得分/.test(candidate) ||
+    blocked(candidate) || candidate.split(/\r?\n/).some(line=>blocked(line.trim())))
+    return quote;
+  return candidate;
+}
+
 export function searchCourse(c, query, blocked) {
   if (
     typeof query !== "string" ||
@@ -181,9 +196,10 @@ export function searchCourse(c, query, blocked) {
       clipped = false;
     for (const page of visible) {
       if (page.text.length > 12000) clipped = true;
-      for (const [quote] of page.text
+      for (const match of page.text
         .slice(0, 12000)
         .matchAll(/[^。；！？\n\r]{4,240}/gu)) {
+        const quote=match[0];
         if (size >= 3000000 || rows.length >= 40000) break;
         if (/参考答案|正确答案|我的答案|得分/.test(quote) || blocked(quote))
           continue;
@@ -207,7 +223,7 @@ export function searchCourse(c, query, blocked) {
         size += quote.length;
         const id = rows.length;
         const terms = indexTerms(norm);
-        rows.push({ id: page.id, quote, norm, size: terms.size });
+        rows.push({ id: page.id, quote, norm, size: terms.size, start:match.index });
         for (const term of terms) {
           if (!postings.has(term)) postings.set(term, []);
           postings.get(term).push(id);
@@ -261,6 +277,7 @@ export function searchCourse(c, query, blocked) {
     hits.push({
       id: row.id,
       quote: row.quote,
+      start: row.start,
       exact,
       alias,
       score:
@@ -279,6 +296,7 @@ export function searchCourse(c, query, blocked) {
     for (const id of ids) support.set(id, (support.get(id) || 0) + weight);
   }
   for (const hit of hits) hit.score += (support.get(hit.id) || 0) * 0.6;
+  const texts=new Map(visible.map(p=>[p.id,p.text.slice(0,12000)]));
   const distinct = new Map(),
     pages = new Set();
   hits.sort((a, b) => b.score - a.score);
@@ -292,9 +310,12 @@ export function searchCourse(c, query, blocked) {
         (pages.has(hit.id) || hit.score < bestRelated * 0.55)
       )
         continue;
-      const line = clean(hit.quote);
-      if (distinct.has(line) || blocked(hit.quote)) continue;
-      distinct.set(line, hit);
+      if (blocked(hit.quote)) continue;
+      const {start,...item}=hit;
+      item.quote=completeQuote(texts.get(hit.id),start,hit.quote,blocked);
+      const line = clean(item.quote);
+      if (distinct.has(line)) continue;
+      distinct.set(line, item);
       pages.add(hit.id);
     }
   }
