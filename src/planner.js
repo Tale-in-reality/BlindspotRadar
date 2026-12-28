@@ -122,6 +122,7 @@ export function schedule(
     )
     .map((t) => unit(t, conf.goal, now))
     .sort((a, b) => b.priority - a.priority || a.page - b.page);
+  const names = new Map(topics.map(t=>[t.id,t.name]));
   const ends = new Map();
   for (const u of orderTopics(topics, queue)) {
     if (u.blocked || u.before.some((k) => !ends.has(k))) {
@@ -129,7 +130,7 @@ export function schedule(
         ...u,
         why: u.blocked
           ? u.blockReason || "前置关系缺失或形成循环，请到考点地图调整"
-          : "必要前置未能排入",
+          : "必要前置未能排入 · " + u.before.filter(k=>!ends.has(k)).map(k=>names.get(k)).join("、"),
       });
       continue;
     }

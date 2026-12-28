@@ -119,7 +119,7 @@ function mapView() {
       <div class="row"><h3>${rankBadge(t)}${h(t.name)} <em> #${i + 1}</em></h3>${starter(t, t.canPractice ? "学习与练习" : "阅读材料")}</div>
       <p>${h(t.reason)} · ${t.abilities.join(" / ")} · ${t.minutes} 分钟</p>
       <div class="tags">${t.roles.map((x) => "<span>" + h(x) + "</span>").join("")}<span>${t.totalPapers ? "试卷 " + t.papers + " 套 / 共 " + t.totalPapers + " 套" : "暂无试卷证据"}</span><span>${t.state}</span></div>
-      ${t.needed.length ? '<p class="muted">必要前置 · ' + t.needed.map((k) => h(ts[numbers.get(k) - 1].name)).join("、") + "</p>" : ""}
+      ${t.needed.length ? '<p class="muted">必要前置 · ' + t.needed.map((k) => {const p=ts[numbers.get(k)-1];return h(p.name)+(skipReason(p)?"（"+h(skipReason(p))+"）":"");}).join("、") + "</p>" : ""}
       ${t.missing ? '<p class="warn">' + h(t.blockReason || "一个前置已离开当前范围，请重新设置。") + '</p>' : ""}
       ${bridgeNote(t)}
       <details><summary>核对 ${t.refs.length} 处来源与分级</summary>
@@ -180,12 +180,20 @@ function filterTopics() {
     ? "共 " + count + " 个考点"
     : "没有匹配的考点，请调整筛选条件。";
 }
+function taskPrerequisites(t) {
+  if (!t.before?.length && !t.skipped?.length) return "";
+  const byId = new Map(c.topics.map(x=>[x.id,x]));
+  const before=(t.before||[]).map(id=>byId.get(id)).filter(Boolean);
+  const skipped=(t.skipped||[]).map(id=>byId.get(id)).filter(x=>x&&skipReason(x));
+  return (before.length ? '<p class="muted">先学 · '+before.map(x=>h(x.name)).join("、")+"（已单独排程）</p>" : "") +
+    skipped.map(x=>'<details class="skipReason"><summary>本次跳过 · '+h(x.name)+' · 0 分钟</summary><p>'+h(skipReason(x))+'</p>'+ref(c.pages[x.page])+'</details>').join("");
+}
 function taskRow(t) {
   if (t.rest)
     return `<li class="break"><time>${fmtTime(t.start)}</time>休息与机动 · ${t.minutes} 分钟</li>`;
   return `<li class="task"><time>${fmtTime(t.start)}<br><em>${fmtTime(t.end)}</em></time>
     <div><h3>${rankBadge(t)}${h(t.title)}</h3>
-    <p>${h(t.reason)}</p>${t.focus?compactReading(t.focus.pages):""}${bridgeNote(t)}<em>${t.minutes} 分钟 · ${t.finish}</em></div>
+    <p>${h(t.reason)}</p>${taskPrerequisites(t)}${t.focus?compactReading(t.focus.pages):""}${bridgeNote(t)}<em>${t.minutes} 分钟 · ${t.finish}</em></div>
     <div>${t.review ? scheduledReview(t) : starter(t)}
     ${t.canPractice ? "" : btn("已复述", "finish", t.topic, "link")}</div></li>`;
 }
@@ -227,7 +235,7 @@ function planView() {
     ${btn("查看考点", "map", "", "ghost")}</section>
     ${plan.tasks.length ? "" : `<div class="box">${settings.exam <= Date.now() ? "考试时间已过，请调整日期。" : !settings.budget ? "可用时间为零，已保留完成记录。" : plan.deferred.length ? "当前时段放不下完整任务，请调整预算或可用时段。" : "本轮任务已完成。可到盲区复习查看后续安排。"}</div>`}
     ${[...days].map(([day, tasks]) => `<section class="box study"><div class="row"><h3>${day}</h3><b>${tasks.reduce((s, x) => s + x.minutes, 0)} 分钟</b></div><ol class="timeline">${tasks.map(taskRow).join("")}</ol></section>`).join("")}
-    ${plan.deferred.length ? `<section class="box study"><h3>延期与风险</h3>${plan.deferred.map((t) => `<div class="part">${rankBadge(t)}<b>${h(t.title)}</b><p>${t.why}。${t.review ? "可能无法验证之前的薄弱点。" : "该考点本轮可能未覆盖。"}</p></div>`).join("")}</section>` : ""}
+    ${plan.deferred.length ? `<section class="box study"><h3>延期与风险</h3>${plan.deferred.map((t) => `<div class="part">${rankBadge(t)}<b>${h(t.title)}</b><p>${h(t.why)}。${t.review ? "可能无法验证之前的薄弱点。" : "该考点本轮可能未覆盖。"}</p><em>需 ${t.minutes} 分钟</em>${c.pages[t.page] ? ref(c.pages[t.page]) : ""}</div>`).join("")}</section>` : ""}
     ${c.completed.length ? `<section class="box study"><h3>已完成 · ${c.completed.length} 项</h3>${c.completed.map((d) => `<p>${h(d.title)} · ${d.minutes} 分钟 · ${when(d.at)}</p>`).join("")}</section>` : ""}`
   }`;
 }

@@ -1,3 +1,4 @@
+import { prerequisiteFlows } from "./prerequisite-ui.js";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
@@ -739,6 +740,7 @@ try {
   console.log(
     "PASS 试卷去重与分值、预留及重复原件隔离、实验核对、作业答案确认重启",
   );
+  await prerequisiteFlows({base,dir,p,start,stop});
   assert.deepEqual(errors, []);
   console.log(
     "PASS 预留组 → 4 处来源 → 排程 → 提示与草稿 → 高自信错题 → 重启复测 → 90 分钟重排 → 手机宽度",

@@ -835,6 +835,7 @@ const assets = {
   "/slides.js": ["slides.js", "text/javascript"],
   "/library.css": ["library.css", "text/css"],
   "/lab.js": ["lab.js","text/javascript"],
+  "/prerequisites.js": ["prerequisites.js", "text/javascript"],
   "/tutor.js": ["tutor.js", "text/javascript"],
   "/study.js": ["study.js", "text/javascript"],
   "/study.css": ["study.css", "text/css"],

@@ -1,12 +1,31 @@
 // Required edges are stored as target -> prerequisites. Recompute only on in-scope topics.
-const builtIn = { ll: "first", first: "firstDefinition", series: "ohm" };
+import { methods } from "./methods.js";
+const builtIn = {
+  ll: "first",
+  first: "firstDefinition",
+  series: "ohm",
+  cacheTime: "cacheHit",
+  cache: "cacheMapping",
+};
+const refresh = {
+  first:
+    "FIRST 取候选串可能的首终结符。若前一符号可空，继续看下一符号。把后缀的 FIRST（除 ε）放入前一非终结符的 FOLLOW。后缀可空时还要并入左部的 FOLLOW。填表时，候选式可空才补左部 FOLLOW 对应列。",
+  firstDefinition: methods.firstDefinition[3],
+  ohm: methods.ohm[3],
+  cacheHit: methods.cacheHit[3],
+  cacheMapping: methods.cacheMapping[3],
+};
+export const bridgeMethods = new Set(Object.values(builtIn));
+const canSkip = (t) => t.state === "待复测" || t.state === "已复测";
+
 export function linkTopics(topics, overrides = {}, excluded = new Map()) {
   const ids = new Set(topics.map((t) => t.id));
   const byMethod = new Map(
     topics.filter((t) => t.method).map((t) => [t.method, t]),
   );
   for (const t of topics) {
-    const recommended = byMethod.get(builtIn[t.method]);
+    const method = builtIn[t.method];
+    const recommended = byMethod.get(method);
     t.manual = Object.hasOwn(overrides, t.id);
     const wanted = t.manual
       ? overrides[t.id]
@@ -17,19 +36,23 @@ export function linkTopics(topics, overrides = {}, excluded = new Map()) {
     t.missing = wanted.length !== t.needed.length;
     delete t.bridge;
     delete t.blockReason;
-    if (t.manual) continue;
-    if (recommended) continue;
+    if (t.manual || recommended || !method) continue;
+    // The shorter methods already teach their prerequisite rule inline.
+    // LL(1) needs separate set computation material.
+    const page = excluded.get(method);
+    if (page !== undefined) {
+      t.bridge = {
+        page,
+        method,
+        minutes: 5,
+        text: "仅为理解，不计考点。" + refresh[method],
+      };
+      continue;
+    }
     if (t.method === "ll") {
-      const page = excluded.get("first");
-      if (page === undefined) {
-        t.missing = true;
-        t.blockReason = "缺少 FIRST / FOLLOW 集计算资料，请补充或校对相关页，再确认范围";
-      } else {
-        t.bridge = {
-          page, minutes: 5,
-          text: "仅为理解，不计考点：FIRST 取候选串可能的首终结符；若前一符号可空，继续看下一符号。把后缀的 FIRST（除 ε）放入前一非终结符的 FOLLOW；后缀可空时还要并入左部的 FOLLOW。填表时，候选式可空才补左部 FOLLOW 对应列。",
-        };
-      }
+      t.missing = true;
+      t.blockReason =
+        "缺少 FIRST / FOLLOW 集计算资料，请补充或校对相关页，再确认范围";
     }
   }
   return topics;
@@ -56,12 +79,22 @@ export function orderTopics(topics, sorted) {
     const before = [];
     for (const pre of t.needed || []) {
       const base = graph.get(pre);
-      if (!base || base.state === "已复测" || base.state === "待复测") continue;
+      if (!base) {
+        blocked.add(id);
+        continue;
+      }
+      if (canSkip(base)) continue;
       take(pre, path);
       if (blocked.has(pre)) blocked.add(id);
       if (actionable.has(pre)) before.push(pre);
     }
-    if (item) ordered.push({ ...item, before, blocked: blocked.has(id) });
+    if (item) {
+      const skipped = (t.needed || [])
+        .map((k) => graph.get(k))
+        .filter((x) => x && canSkip(x))
+        .map((x) => x.id);
+      ordered.push({ ...item, before, skipped, blocked: blocked.has(id) });
+    }
     path.pop();
     visiting.delete(id);
     visited.add(id);

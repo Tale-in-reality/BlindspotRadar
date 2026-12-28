@@ -1,4 +1,4 @@
-import { linkTopics } from "./dependencies.js";
+import { bridgeMethods, linkTopics } from "./dependencies.js";
 import { detect, methods } from "./methods.js";
 import { availableLesson, hash } from "./questions.js";
 export { hash, questionKey } from "./questions.js";
@@ -306,7 +306,10 @@ export function analyze(c, now = Date.now()) {
     const f = files.get(p.file);
     if (!p.on && !p.unverified && p.reason === "明确排除" &&
         f && !f.overlap && ["课件", "教材"].includes(roleOf(f)) &&
-        detect(p.text) === "first") excluded.set("first", p.id);
+        bridgeMethods.has(detect(p.text))) {
+      const method = detect(p.text);
+      if (!excluded.has(method) || roleOf(f) === "课件") excluded.set(method, p.id);
+    }
   }
   return linkTopics(
     result.sort((a, b) => b.score - a.score || a.page - b.page),
