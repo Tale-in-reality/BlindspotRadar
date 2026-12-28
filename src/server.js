@@ -571,7 +571,7 @@ async function update(c, b) {
         editChapterRange(f,b);
       } else if (b.op === "chapter" && f.chapterRanges?.length && b.value) {
         throw Error("请先撤销章节区间再设置整份章号");
-      } else if (b.op === "chapter" && /^\d{0,3}$/.test(String(b.value)))
+      } else if (b.op === "chapter" && /^(?:[1-9]\d{0,2})?$/.test(String(b.value)))
         f.chapter = b.value;
       else if (b.op === "retry" && f.failed) {
         const { role, bundle, hold } = f;

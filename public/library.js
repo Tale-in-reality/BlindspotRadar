@@ -446,6 +446,30 @@ function grid(rows) {
     "</table></div>"
   );
 }
+function chapterReview(rows) {
+  const items=rows.flatMap(row=>{
+    if(row.chapterConflict){
+      const {file,body}=row.chapterConflict;
+      return [`<p class="warn">文件名指向第 ${file} 章，正文指向第 ${body} 章。请对照标题和前后页核实。</p>`];
+    }
+    if(row.hidePreview || !row.chapterSuggestion)return [];
+    return row.chapterSuggestion.map(candidate=>{
+      const links=candidate.refs.map(r=>{
+        const file=c.files.find(x=>x.id===r.file);
+        if(!file || file.hold || file.overlap || file.duplicate)return "";
+        return `<a href="/library?id=${encodeURIComponent(c.id)}&file=${encodeURIComponent(r.file)}&part=${r.part}" target="_blank" rel="noopener">${h(file.name)} · ${h(r.loc)}</a>`;
+      });
+      if(links.some(x=>!x))return "";
+      return `<div class="part"><b>第 ${candidate.ch} 章候选</b><p>两份资料也出现了「${h(candidate.term)}」。同一术语可能跨章使用。</p>
+        <p>${links.join("　")}</p>
+        <button type="button" class="ghost" data-suggest-chapter="${candidate.ch}">填入第 ${candidate.ch} 章</button></div>`;
+    });
+  });
+  if(!items.length)return "";
+  return `<section class="chapter-review"><h3>核对章节</h3>${items.join("")}
+    <p>填入章号后核对起止条目，点击「应用上方章号到区间」才会保存。区间内同一条的所有片段一起更改。</p>
+    <p role="status"></p></section>`;
+}
 async function openFile(id, i = 0) {
   f = await api(media("details", 1, id));
   idx = Math.min(i, Math.max(0, f.results.length - 1));
@@ -456,7 +480,8 @@ async function openFile(id, i = 0) {
     return;
   }
   let r = f.results[idx],
-    current = c.pages.find((p) => p.file === id && p.partIndex === idx),
+    pageRows = c.pages.filter((p) => p.file === id && p.partIndex === idx),
+    current = pageRows[0],
     chapter = f.chapter || r?.manualChapter || current?.ch || "";
   const last = f.chapterRanges?.at(-1);
   const primary =
@@ -508,6 +533,7 @@ async function openFile(id, i = 0) {
  ${button("应用上方章号到区间","assignRange")}
  ${last ? button("撤销第 "+(last.index+1)+"–"+(last.end+1)+" 条校准","undoRange") : ""}
  ${h(current?.reason || "")}${current?.chapterAuto ? " · 自动归章（题型特征与 " + current.chapterAuto.count + " 份同类资料一致，可手动校准）" : ""} ${h(current?.chapterHint?.map(x=>"建议第 "+x.ch+" 章（同考法 "+x.count+" 份资料）").join("；") || "")}</div>
+ ${chapterReview(pageRows)}
  ${f.pageLinks ? `<div class="row" id="wordLinks"><b>${f.kind==="pdf"?"对应 Word 原文":"固定版式 PDF"}</b>${f.pageLinks[idx].map(x=>`<button class="link" data-file="${h(x.file)}" data-part="${x.part}">${h(x.label)}</button>`).join("") || "未找到唯一匹配，请对照原件"}</div>` : ""}
  ${visual ? `${button("查看原页", "render")}<input type="number" min="1" id="physical" value="${page}"> ${f.kind === "ppt" ? "旧 PPT 文本段和物理页可能不一致，请核对。" : ""}${/^(pptx?|pdf)$/.test(f.kind) ? button("识别页面表格", "tabulate") + button("重新 OCR 本页", "rescan") : ""}` : ""}
  ${f.kind === "pdf" ? '<div id="slideTools"></div>' : ""}
@@ -542,6 +568,13 @@ async function openFile(id, i = 0) {
       $("cropper").hidden = true;
       $("tables").innerHTML = "";
     };
+  for(const b of $("content").querySelectorAll("[data-suggest-chapter]")) {
+    b.onclick=()=>{
+      $("chapter").value=b.dataset.suggestChapter;
+      b.closest(".chapter-review").querySelector('[role="status"]').textContent=
+        "已填入第 "+b.dataset.suggestChapter+" 章，尚未保存。";
+    };
+  }
   $("assignRange").onclick = () => run(() => manage("chapterRange", {
     end: Number($("rangeEnd").value)-1, value: $("chapter").value,
   }));

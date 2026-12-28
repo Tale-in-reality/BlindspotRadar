@@ -1,3 +1,4 @@
+import {chapterOrigins,suggestByPhrase} from "./chapter-evidence.js";
 import { studyText } from "./assignment.js";
 import { detect } from "./methods.js";
 export function pendingReview(row) {
@@ -109,7 +110,15 @@ const heading = new RegExp(
 const sectionHeading = new RegExp(`^\\s*第\\s*(${n})\\s*节`);
 function sectionOf(text, ch) {
   const dotted = text.match(/^\s*(\d{1,3})[.．](\d{1,3})(?=\s|[、:：]|$)/);
-  if (dotted) return [+dotted[1], +dotted[2]];
+  if (dotted) {
+    const title=text.slice(dotted[0].length).split(/\r?\n/,1)[0].trim();
+    // Numbers in equations and measurements must not change later pages.
+    if(+dotted[1]===0 || +dotted[2]===0 ||
+       (!title && +dotted[1]!==ch) ||
+       /^(?:[\d+\-=×÷*/%°±Ω]|[kMGµμnm]?(?:Hz|V|A|F|W|s|m|B|bit|Ω)(?:\b|$)|dB\b)/i.test(title))
+      return null;
+    return [+dotted[1], +dotted[2]];
+  }
   const section = text.match(sectionHeading);
   return section ? [ch, num(section[1])] : null;
 }
@@ -162,23 +171,27 @@ export function chapters(files, input) {
       f.name.match(
         /(?:chapter|lecture|ch\.?)[ _-]*(\d{1,3})|^(\d{1,2})[ ._-]+/i,
       );
-    let inferred = match ? num(match[1] || match[2]) : null;
+    const fileChapter=match ? num(match[1] || match[2]) : null;
+    let inferred = fileChapter || null;
     let section = null,
       excludedHeading = null;
     for (const [partIndex, row] of f.results.entries()) {
       const { loc, page, cell, box, ocr, checked } = row;
       const text = studyText(row);
+      const previous=[inferred,section,excludedHeading];
+      const contents=/^(?:第\s*\d+\s*页\s*)?(?:目\s*录|table of contents|contents)\s*(?:\n|[:：])/i.test(text.trim());
       let blockNo = 0;
       for (const block of text.split(heading).flatMap(questionBlocks)) {
         if (!block.trim()) continue;
         blockNo++;
-        const head = block.match(new RegExp("^\\s*第\\s*(" + n + ")\\s*章"));
-        if (head) inferred = num(head[1]);
-        const en = block.match(
+        let head = !contents && block.match(new RegExp("^\\s*第\\s*(" + n + ")\\s*章"));
+        if(head && /^(?:中(?:的|已经|已|介绍|讨论|所)|介绍了|讲过|提到|讨论了|已经|我们|曾经|已学|中学|学过|所述|提及)/.test(block.slice(head[0].length).trimStart()))head=null;
+        if (head && num(head[1])>0) inferred = num(head[1]);
+        const en = !contents && block.match(
           /^\s*(?:(?:chapter|lecture|ch\.?)[ _-]*(\d{1,3})|第(\d+)讲)/i,
         );
-        if (en) inferred = Number(en[1] || en[2]);
-        const sub = sectionOf(block.slice((head || en)?.[0].length || 0), inferred);
+        if (en && Number(en[1] || en[2])>0) inferred = Number(en[1] || en[2]);
+        const sub = !contents && sectionOf(block.slice((head || en)?.[0].length || 0), inferred);
         if (head || en || sub || row.question) {
           excludedHeading = null;
           section = sub?.[1] ?? null;
@@ -190,7 +203,7 @@ export function chapters(files, input) {
         const sectionId =
           section !== null && ch !== null && (!row.manualChapter || ch === inferred) ? ch + "." + section : null;
         const title = block
-          .slice((head || en)?.[0].length || 0)
+          .slice((head || en)?.[0]?.length || 0)
           .trim()
           .split("\n", 1)[0]
           .toLowerCase();
@@ -216,7 +229,7 @@ export function chapters(files, input) {
             raw.toLowerCase().includes(t.word.toLowerCase()),
           );
           const conflict =
-            !forced && !!match && ch !== num(match[1] || match[2]);
+            !forced && !!fileChapter && ch !== fileChapter;
           let reason = "纳入";
           if (exc.has(ch) || excludedSections.has(sectionId))
             reason = "明确排除";
@@ -272,17 +285,23 @@ export function chapters(files, input) {
             text: raw,
             ch,
             section: sectionId,
+            ...(conflict ? {chapterConflict:{file:fileChapter,body:ch}} : {}),
+            ...(contents ? {contents:true} : {}),
             reason,
             on: !unverified && reason === "纳入",
           });
         }
       }
+      // Unconfirmed OCR, a directory, or a question may mention another
+      // chapter. Preserve its own location without inheriting into a sibling.
+      if(pendingReview(row) || contents || row.question)
+        [inferred,section,excludedHeading]=previous;
     }
   }
   suggestChapters(list, files);
   // Assign after segmentation so inference never changes neighbouring rows or IDs.
   for (const p of list) {
-    if (p.ch != null || p.chapterHint?.length !== 1 || p.chapterHint[0].count < 2 ||
+    if (p.contents || p.ch != null || p.chapterHint?.length !== 1 || p.chapterHint[0].count < 2 ||
         !["纳入", "章号未知，请确认"].includes(p.reason)) continue;
     const {ch, count} = p.chapterHint[0];
     const method = strongEvidence(p.text);
@@ -315,23 +334,19 @@ function strongEvidence(text) {
 // Hints alone never authorize inclusion; require a separate task-specific signal.
 export function suggestChapters(pages, files) {
   const sources = new Map(files.map(f => [f.id, f]));
-  // A packet and its linked screenshots, or a Word original and its fixed
-  // layout export, are one source even if they have different file IDs.
-  const origin = f => {
-    if (f.packetId || f.paperId) return f.packetId || f.paperId;
-    if (/\.docx?(?:\.pdf)?$/i.test(f.name))
-      return f.name.toLowerCase().replace(/\.pdf$/, "");
-    return f.id;
-  };
+  const origin=chapterOrigins(files);
+  const known=[], pending=[];
   const votes = new Map();
   for (const p of pages) {
     delete p.chapterHint;
+    delete p.chapterSuggestion;
     const f = sources.get(p.file);
-    if (!p.ch || p.chapterAuto || p.unverified || !f || f.hold || f.overlap || f.duplicate ||
-        f.failed || p.reason?.includes("冲突") || !(
+    if (!p.ch || p.chapterAuto || p.chapterConflict || p.contents || p.unverified || !f || f.hold || f.overlap || f.duplicate ||
+        f.failed || ["试卷","作业","答案"].includes(f.role) || p.reason?.includes("冲突") || !(
           f.main || f.chapter || ["课件","教材"].includes(f.role) ||
           /课件|教材|讲义|第[一二三四五六七八九十0-9]+章/.test(f.name)
         )) continue;
+    known.push([p,f]);
     const method = detect(p.text);
     if (!method) continue;
     if (!votes.has(method)) votes.set(method, new Map());
@@ -341,10 +356,12 @@ export function suggestChapters(pages, files) {
   }
   for (const p of pages) {
     const f = sources.get(p.file);
-    if (p.ch || p.unverified || !f || f.failed || f.overlap || f.hold || f.duplicate) continue;
+    if (p.ch || p.contents || p.unverified || !f || f.failed || f.overlap || f.hold || f.duplicate) continue;
+    pending.push([p,f]);
     const counts = [...(votes.get(detect(p.text)) || [])]
       .map(([ch, ids]) => ({ch, count: ids.size - Number(ids.has(origin(f)))}))
       .filter(x => x.count > 0).sort((a,b)=>b.count-a.count);
     if (counts.length) p.chapterHint = counts.slice(0,3);
   }
+  suggestByPhrase(pending,known,origin);
 }

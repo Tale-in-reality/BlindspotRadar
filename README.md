@@ -21,7 +21,7 @@
 
 每次修改前先查阅[开发进度](PROGRESS.md)，从上次断点继续。修改后同步更新进度和验证结果，详见[项目工作约定](AGENTS.md)。
 
-从 [Goal 协作任务单](docs/goals/README.md) 选择任务。当前优先复验 A4 图形和 A6 章节归类，真人独立作答暂缓，继续验证跨资料归类和完整路线；A2、A3 已有离线实现，已通过[Chrome 保存网页导入](docs/goals/A2-A3.md#saved-page)，待[在线扩展验收](docs/goals/A2-A3.md#l1-l3)。先在 Issue 中说明认领范围，再提交含测试结果的 PR。后续阶段见[完整任务与验收清单](docs/goals/roadmap.md)。
+从 [Goal 协作任务单](docs/goals/README.md) 选择任务。当前优先复验 A4 图形和 A6 章节归类，真人独立作答暂缓，继续验证跨资料归类和完整路线。资料中心会给出部分待定段的章号候选和两处术语出处。核对后可填入章号并按区间保存，支持逆序撤销。旧课可在「资料与范围」重新识别并核对选项；A2、A3 已有离线实现，已通过[Chrome 保存网页导入](docs/goals/A2-A3.md#saved-page)，待[在线扩展验收](docs/goals/A2-A3.md#l1-l3)。先在 Issue 中说明认领范围，再提交含测试结果的 PR。后续阶段见[完整任务与验收清单](docs/goals/roadmap.md)。
 
 ## 旧课件和 Word 页码
 

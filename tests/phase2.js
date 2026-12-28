@@ -802,6 +802,33 @@ try {
   await lessonSource.getByRole("button",{name:"保存归类"}).click();
   await p.getByText("有旧归类需要核对",{exact:false}).waitFor({state:"detached"});
   console.log("PASS 五类来源回查、校对后归类失效与手动清除");
+  await p.goto(base+"/library");
+  await p.fill("#course","章节候选回查");
+  await p.fill("#range","第5章");
+  await p.setInputFiles("#files",[
+    file("课件甲.txt","第5章 自适应滤波概述"),
+    file("教材乙.txt","第5章 设计自适应滤波电路"),
+    file("摘录.txt","自适应滤波"),
+  ]);
+  await p.click("#upload");
+  await p.locator("#catalog button").nth(2).waitFor();
+  await p.locator("#catalog button").filter({hasText:"摘录.txt"}).click();
+  const advice=p.locator(".chapter-review");
+  await advice.getByText("第 5 章候选").waitFor();
+  assert.equal(await advice.locator("a").count(),2);
+  assert.match(await advice.locator("a").first().getAttribute("href"),/file=.+&part=0/);
+  await click("填入第 5 章");
+  await see("尚未保存");
+  assert.equal(await p.inputValue("#chapter"),"5");
+  await p.click("#assignRange");
+  await p.locator("#undoRange").waitFor();
+  assert.equal(await advice.count(),0);
+  await stop();await start();
+  await p.reload();
+  await p.locator("#catalog button").filter({hasText:"摘录.txt"}).click();
+  await p.locator("#undoRange").click();
+  await advice.getByText("第 5 章候选").waitFor();
+  console.log("PASS 术语建议、两处原文链接、手动区间跨重启与撤销");
   assert.deepEqual(errors, []);
   console.log(
     "PASS 预留组 → 4 处来源 → 排程 → 提示与草稿 → 高自信错题 → 重启复测 → 90 分钟重排 → 手机宽度",

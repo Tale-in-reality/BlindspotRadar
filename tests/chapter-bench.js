@@ -23,6 +23,7 @@ for (const p of original) {
 }
 const seen = new Set();
 const errors = [];
+const suggestions = { total: 0, correct: 0, unknown: 0, errors: [] };
 let known = 0,
   unknown = 0,
   predicted = 0,
@@ -39,7 +40,16 @@ for (const { id, ch } of labels) {
   const p = baseline.get(id);
   if (ch === null) unknown++;
   else known++;
-  if (p.ch == null) continue;
+  if (p.ch == null) {
+    const hint = p.chapterSuggestion?.[0] || p.chapterHint?.[0];
+    if (hint) {
+      suggestions.total++;
+      if (ch === null) suggestions.unknown++;
+      if (hint.ch === ch) suggestions.correct++;
+      else suggestions.errors.push(id);
+    }
+    continue;
+  }
   if (!p.chapterAuto) throw Error("混入非自动校准结果");
   predicted++;
   if (p.ch === ch) correct++;
@@ -66,6 +76,7 @@ console.log(
     correct,
     forced,
     errors,
+    suggestions,
     pass,
   }),
 );
