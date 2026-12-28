@@ -1,4 +1,5 @@
-import { pathway, reviseDiagnosis } from "./pathway.js";
+import { pathway } from "./pathway.js";
+import { diagnosisHistory, reviseDiagnosis } from "./diagnosis.js";
 import { readingNotes } from "./reading.js";
 import { reflect, reflectionPrompt } from "./reflection.js";
 import {runLab,labView,mockPapers} from "./lab.js";
@@ -224,7 +225,7 @@ function view(c, library = false, calculated, browse = false) {
     completed: (c.completed || []).filter((d) =>
       topics.some((t) => t.id === d.topic),
     ),
-    history: c.history
+    history: diagnosisHistory(c.history
       .filter(
         (x) =>
           !hidden.has(x.source?.file) &&
@@ -234,7 +235,7 @@ function view(c, library = false, calculated, browse = false) {
       .map((x) => ({
         ...x,
         valid: !!x.source && validRefs.has(x.source.revision),
-      })),
+      }))),
     hiddenClips: library ? (c.clips?.length || 0) - (visibleClips?.length || 0) : undefined,
     clips,
     files: c.files.map(({ results, originalResults, ...f }) => ({
@@ -735,11 +736,12 @@ async function update(c, b) {
       await reflect(c,b);
       break;
     case "probe":
-      if (!Number.isInteger(b.choice)) throw Error("请选择诊断答案");
-      reviseDiagnosis(c,undefined,b.choice);
+      if (!Number.isInteger(b.choice) || !b.attemptId || !b.stage) throw Error("请选择当前诊断答案");
+      reviseDiagnosis(c,undefined,b.choice,b.stage,b.attemptId);
       break;
     case "diagnosis":
-      reviseDiagnosis(c,b.cause);
+      if (!b.attemptId) throw Error("请从当前错题选择错因");
+      reviseDiagnosis(c,b.cause,undefined,undefined,b.attemptId);
       break;
     case "repairTopic": {
       if (!c.groups.length || !p?.on || p.unverified || !b.attemptId ||

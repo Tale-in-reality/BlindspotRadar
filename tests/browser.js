@@ -66,10 +66,25 @@ try {
     await see("标记位");
     for (let [i, v] of vals.entries())
       await p.locator("[name=answers]").nth(i).fill(v);
+    await p.selectOption("[name=confidence]","3");
     await click("提交答案");
   }
   await answer(["12", "10", "8"]);
   await see("块内偏移位：8 → 5");
+  await see("每块 8 B，块内偏移需要几位");
+  await p.getByRole("button",{name:"3 位",exact:true}).click();
+  await see("规则判断正确");
+  await see("条件变化题");
+  await stop();
+  await start();
+  await p.reload();
+  await see("条件变化题");
+  await p.getByRole("button",{name:"4 位",exact:true}).click();
+  await see("条件变化判断有误");
+  await see("系统推测：用错方法");
+  await p.selectOption("#cause","漏看条件");
+  await click("更新错因");
+  await see("已更正为 漏看条件");
   await click("已补习");
   await see("主存 32 MB");
   await stop();
@@ -80,6 +95,10 @@ try {
   await see("本题答对");
   await click("练习记录");
   await see("共 2 次提交");
+  await see("独立新题答对，仍需间隔复测");
+  await see("自评：漏看条件");
+  await see("条件变化判断有误");
+  console.log("PASS 错因分步核验、跨重启、自评与换题复核");
   await click("新建课程");
   await p.setViewportSize({ width: 390, height: 844 });
   await click("体验示例课");

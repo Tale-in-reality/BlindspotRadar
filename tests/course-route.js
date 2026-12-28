@@ -109,6 +109,8 @@ try {
   await solve(true);
   await click("20");
   await see("规则判断正确");
+  await click("恰好翻倍");
+  await see("条件变化判断正确");
   await click("补习错步并重做原题");
   await see("补习错步 · 每周期计数次数");
   await click("回到原题 →");
@@ -132,6 +134,9 @@ try {
     ],
   );
   assert.equal(history[0].diagnosis.proof.pass, true);
+  assert.equal(history[0].diagnosis.conditionProof.pass, true);
+  assert.equal(history[0].diagnosis.cause, "待核实");
+  assert.equal(history[0].diagnosis.validation.attemptId, history[2].attemptId);
   assert.notEqual(history[0].key, history[2].key);
   await click("突击计划");
   await p.fill("input[name=start]", "00:00");

@@ -297,7 +297,7 @@ function repairRecord(t) {
     <p>提交：${h(a.answers.join(" / "))} · 参考：${h(a.correct.join(" / "))}</p>
     <p>${h(attemptLabel(a))} · 提示 ${a.hintStep||0} 步${a.hintsUsed?.length?"（"+h(a.hintsUsed.map(x=>x.title).join("、"))+"）":""} · 把握：${["未记录","猜测","不确定","比较确定","非常确定"][a.confidence||0]}</p>
     ${d?`<p>${h(d.field)} · ${d.corrected?"自评":"推测"}：${h(d.corrected||d.cause)}。下一步：${h(d.advice)}</p>`:""}
-    ${d?.proof?`<p>错因小测：${h(d.probe.question)} · 你的选择：${h(d.probe.choices[d.proof.choice])}。 ${h(d.proof.why)}</p>`:""}
+    ${diagnosticEvidence(d)}
     <em>${h(a.source.name)} · ${h(a.source.loc)}</em></details>`;
 }
 function confidenceMatrix() {

@@ -82,8 +82,8 @@ export function revisitError(l) {
     advice: d?.advice,
     alternate: d?.repeated ? pathway(l,{text:""})?.contrast || "把每一步的输入和输出分两列，找出第一次偏离参考值的位置。" : undefined,
     field: mistake.name,
-    rule: card?.steps[focus] || l.points[0] || l.intro,
-    check: [mistake.help,card?.check].filter(Boolean).join(" "),
+    rule: card?.steps[focus ?? d?.focus] || (d?.proof && !d.proof.pass ? d.proof.why : mistake.help) || l.points[0] || l.intro,
+    check: [card && mistake.help,card?.check].filter(Boolean).join(" ") || "换一组条件，重新核对这一步。",
   };
   l.session = {
     key: questionKey(q),

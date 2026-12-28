@@ -238,14 +238,35 @@ function checkpoint(path) {
       <div class="row">${item.choices.map((choice,j)=>btn(choice,"checkpoint",i+":"+j,"ghost")).join("")}</div>
       <p role="status"></p></div>`).join("")}</article>`;
 }
+function diagnosticEvidence(d, interactive=false) {
+  if (!d?.probe) return "";
+  const render=(title,q,proof,action)=>{
+    if (!q || (!interactive && !proof)) return "";
+    const feedback=proof && (action==="probe"
+      ? (proof.pass?"规则判断正确。":"这条规则还需补习。")
+      : (proof.pass?"条件变化判断正确。":"条件变化判断有误。"));
+    return `<div class="part"><strong>${title}</strong><p>${h(q.question)}</p>
+      ${proof?`<p>你选了「${h(q.choices[proof.choice])}」。${feedback}${h(proof.why)}</p>`:q.choices.map((v,i)=>btn(v,action,i,"ghost")).join("")}</div>`;
+  };
+  const v=d.validation;
+  let message="";
+  if (!interactive && d.proof) {
+    if(!v) message="尚无有效的同段独立新题复核。";
+    else if(v.sameStep) message="独立新题再次出现同一类错步，建议回看对应规则。";
+    else if(!v.correct) message="独立新题的这一步已通过，另有步骤需要补习。";
+    else message="独立新题答对，仍需间隔复测。";
+  }
+  return render("错因小测 · 不计独立成绩",d.probe,d.proof,"probe")+
+    render("条件变化题 · 不计独立成绩",d.condition,d.conditionProof,"condition")+
+    (message?"<p>"+(v?h(new Date(v.at).toLocaleString())+" · ":"")+message+"</p>":"");
+}
 function diagnosisPanel(r) {
   const d = r.diagnosis;
   if (!d) return "";
   return `<aside class="tip"><b>${d.repeated?"同一步再次出错 · 换一种讲法":"疑似错因 · 可更正"}</b>
     <p>依据：${h(d.field)} 出错，${r.confidence>=3?"提交时较有把握":r.confidence?"提交时把握不足":"未记录把握"}。系统推测：${h(d.cause)}。</p>
-    ${d.probe?`<div class="part"><strong>错因小测 · 不计独立成绩</strong><p>${h(d.probe.question)}</p>
-      ${d.proof?`<p>你选了：${h(d.probe.choices[d.proof.choice])} · ${d.proof.pass?"规则判断正确，回查原题条件。":"这条规则还需补习。"}${h(d.proof.why)}</p>`:d.probe.choices.map((v,i)=>btn(v,"probe",i,"ghost")).join("")}</div>`:""}
-    <label>我的判断 <select id="cause">${d.options.map(v=>`<option ${v===(d.corrected||d.cause)?"selected":""}>${h(v)}</option>`).join("")}</select></label>
+    ${diagnosticEvidence(d,true)}
+    <label>我的判断 <select id="cause"><option value="" disabled ${d.corrected?"":"selected"}>选择自己的判断</option>${d.options.map(v=>`<option ${v===d.corrected?"selected":""}>${h(v)}</option>`).join("")}</select></label>
     ${btn("更新错因","diagnosis","","ghost")}
     <p>${d.corrected?"已更正为 "+h(d.corrected)+"。":""}下一步：${h(d.advice)}</p></aside>`;
 }
@@ -383,7 +404,7 @@ function historyView() {
       .reverse()
       .map(
         (r) =>
-          `<div class="part"><em>${new Date(r.at).toLocaleString()} · ${attemptLabel(r)}</em><h3>${h(r.title)} · ${!r.verified ? "未核验" : r.errors.length ? "需补习" : "正确"}</h3><p>${h(r.prompt)}</p>${r.source ? `<em>${h(r.source.name)} · ${h(r.source.loc)} · ${r.valid ? '<a href="/library?id=' + c.id + "&file=" + r.source.file + "&part=" + (r.source.part || 0) + '">核对原文</a> · ' : "来源已变化或不在范围 · "}${r.confidence ? ["", "猜测", "不确定", "比较确定", "非常确定"][r.confidence] : "把握未记录"} · ${Math.round(r.elapsed / 1000)} 秒</em><br>` : ""}${r.firstAnswers ? "首次填写：" + h(r.firstAnswers.join(" / ")) + "<br>" : ""}你的答案：${h(r.answers.join(" / "))}　参考：${h(r.correct.join(" / "))}${reflectionSummary(r)}${r.hintsUsed?.length?`<details><summary>用过的提示 · ${r.hintsUsed.length} 步</summary>${r.hintsUsed.map(x=>"<p>"+h(x.title)+" · "+h(x.text || "仅记录已查看，不展示答案")+"</p>").join("")}</details>`:""}${r.diagnosis?`<p>错步：${h(r.diagnosis.field)} · ${r.diagnosis.corrected?"自评":"推测"}：${h(r.diagnosis.corrected||r.diagnosis.cause)}。下一步：${h(r.diagnosis.advice)}</p>`:""}${r.errors.map((x) => `<p>${h(x.help)}</p>`).join("")}</div>`,
+          `<div class="part"><em>${new Date(r.at).toLocaleString()} · ${attemptLabel(r)}</em><h3>${h(r.title)} · ${!r.verified ? "未核验" : r.errors.length ? "需补习" : "正确"}</h3><p>${h(r.prompt)}</p>${r.source ? `<em>${h(r.source.name)} · ${h(r.source.loc)} · ${r.valid ? '<a href="/library?id=' + c.id + "&file=" + r.source.file + "&part=" + (r.source.part || 0) + '">核对原文</a> · ' : "来源已变化或不在范围 · "}${r.confidence ? ["", "猜测", "不确定", "比较确定", "非常确定"][r.confidence] : "把握未记录"} · ${Math.round(r.elapsed / 1000)} 秒</em><br>` : ""}${r.firstAnswers ? "首次填写：" + h(r.firstAnswers.join(" / ")) + "<br>" : ""}你的答案：${h(r.answers.join(" / "))}　参考：${h(r.correct.join(" / "))}${reflectionSummary(r)}${r.hintsUsed?.length?`<details><summary>用过的提示 · ${r.hintsUsed.length} 步</summary>${r.hintsUsed.map(x=>"<p>"+h(x.title)+" · "+h(x.text || "仅记录已查看，不展示答案")+"</p>").join("")}</details>`:""}${r.diagnosis?`<p>错步：${h(r.diagnosis.field)} · ${r.diagnosis.corrected?"自评":"推测"}：${h(r.diagnosis.corrected||r.diagnosis.cause)}。下一步：${h(r.diagnosis.advice)}</p>`:""}${r.valid?diagnosticEvidence(r.diagnosis):""}${r.errors.map((x) => `<p>${h(x.help)}</p>`).join("")}</div>`,
       )
       .join("") || "完成一道独立练习后，这里会保留答案和补习记录。"
   }</section>`;
@@ -469,8 +490,8 @@ document.onclick = (e) => {
           (item.answer===j?"这一步对了。":"再试一次。")+item.why;
         return;
       }
-      if (a === "probe") return action(a,{choice:id});
-      if (a === "diagnosis") return action(a,{cause:$("#cause").value});
+      if (a === "probe" || a === "condition") return action("probe",{choice:id,stage:a==="probe"?"rule":"condition",attemptId:c.lesson.result.attemptId});
+      if (a === "diagnosis") return action(a,{cause:$("#cause").value,attemptId:c.lesson.result.attemptId});
       if (a === "repairTopic") return action(a,{id,attemptId:c.topics.find(t=>t.repairPage===id)?.attemptId});
       if (a === "demo") {
         let f = new FormData();
