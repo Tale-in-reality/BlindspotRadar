@@ -24,10 +24,12 @@ import {initProvider,providerStatus,configure} from "./provider.js";
 import {searchCourse} from "./retrieval.js";
 import { ask,aiLesson, aiOverview } from "./model.js";
 import { coaching } from "./coaching.js";
+import { detect } from "./methods.js";
 import { guide } from "./learn.js";
 import {
   analyze,
   labelOf,
+  labelIssue,
   roleOf,
   roles,
   setHold,
@@ -83,13 +85,13 @@ function read(id) {
         "null",
     ),
   );
-  if (course && course.studySchema < 7) {
-    if (course.studySchema < 5 || course.files.some(f=>f.results?.some(r=>r.question?.partial || r.question?.missing?.length))) rebuild(course);
+  if (course && course.studySchema < 8) {
+    if (course.studySchema < 5 || (course.studySchema < 7 && course.files.some(f=>f.results?.some(r=>r.question?.partial || r.question?.missing?.length)))) rebuild(course);
     else {
       // Recheck cached methods without reparsing or renumbering existing pages.
       for (const [id,l] of Object.entries(course.lessons)) {
         const p=course.pages[id];
-        if (p && (l.method || "recall") === (topicInfo(course,p).method || "recall")) continue;
+        if (p && (l.method || "recall") === (detect(p.text) || "recall")) continue;
         delete course.lessons[id];
         if (course.active===Number(id)) course.active=null;
       }
@@ -101,7 +103,7 @@ function read(id) {
       }
     }
     refreshPlan(course);
-    course.studySchema = 7;
+    course.studySchema = 8;
   }
   return course;
 }
@@ -195,6 +197,7 @@ function view(c, library = false, calculated, browse = false) {
     pages: c.pages.map((p) => ({
       ...p,
       label: labelOf(c, p),
+      labelIssue: labelIssue(c, p),
       hidePreview: matches(p.text.slice(0, 90)).length > 0,
     })),
     comparison: library || practicing ? undefined : comparisonView(c,blocked),
@@ -304,7 +307,7 @@ async function upload(r) {
     : {
         id: randomUUID(),
         version: 0,
-        studySchema: 7,
+        studySchema: 8,
         name,
         scope,
         start,

@@ -389,6 +389,7 @@ function historyView() {
   }</section>`;
 }
 async function action(action, params = {}, next = "learn") {
+  const oldMap = tab==="map" && next==="map" && ["label","applyEvidence","undoEvidence"].includes(action) ? c : null;
   const previous = action === "answer" ? draftId() : null;
   c = await api("action", {
     course: c.id,
@@ -397,6 +398,7 @@ async function action(action, params = {}, next = "learn") {
     ...params,
   });
   if (previous) sessionStorage.removeItem(previous);
+  if (oldMap) return refreshTopicMap(oldMap);
   show(next);
 }
 async function load(id) {

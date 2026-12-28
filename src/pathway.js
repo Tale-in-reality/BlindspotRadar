@@ -2,6 +2,17 @@ import { coaching } from "./coaching.js";
 
 // These checks teach a decision, not an answer from the independent question pool.
 const paths = {
+  timerPeriod: {
+    need:"先区分寄存器中的数和实际经过的拍数，避免漏掉从零开始的那一拍。",
+    boundary:"连续向上计数，时钟来自给定 TIM_CLK。不能把主频直接当成定时器时钟。",
+    deep:"一个计数节拍用时 (PSC + 1) / TIM_CLK 秒。溢出前依次经历 0 到 ARR，周期是单个节拍乘以 ARR + 1。",
+    contrast:"横向先画一串等长的输入脉冲，按 PSC + 1 分组。再把每组依次编号为 0 到 ARR，数出一轮共有多少组。",
+    checks:[
+      ["PSC = 3，每隔几个输入时钟计数一次？",["3 个","4 个"],1,"分频数是 PSC + 1。"],
+      ["计数器从 0 数到 7 后回零，一轮有几拍？",["8 拍","7 拍"],0,"0 也是一个计数状态。"],
+      ["1 MHz 时钟的一拍有多长？",["1 ms","1 μs"],1,"周期是频率的倒数。"]
+    ],
+  },
   nfa: {
     need: "先分清读一个字符和不读字符，否则会把两次转移合成一步。",
     boundary: "题目若要求最小化，还需划分等价状态；确定化本身不保证状态最少。",
@@ -123,6 +134,11 @@ const alternatives = {
   书写或计算失误: "逐项抄回中间结果，与原题逐字符核对。",
 };
 const probes = {
+  timerPeriod:[
+    ["输入 12 MHz，PSC = 5。计数时钟是多少？",["2 MHz","2.4 MHz"],0,"要除以 5 + 1。"],
+    ["从零计数，ARR = 19。溢出相隔多少拍？",["19","20"],1,"把零计入后是 20 拍。"],
+    ["计数频率为 500 kHz，10 拍多长？",["20 μs","5 μs"],0,"每拍是 2 μs，10 拍为 20 μs。"]
+  ],
   nfa: [
     [
       "只存在 P 到 Q 的 ε 边。从 P 出发不读输入，哪些状态可达？",
@@ -206,6 +222,7 @@ export function diagnose(l, prev) {
   };
 }
 function currentField(l, e) {
+  if(l.method==="timerPeriod")return e.name.includes("时钟") ? 0 : e.name.includes("次数") ? 1 : 2;
   if (l.method === "nfa") return e.name.includes("初始 ε") ? 0 : 1;
   if (l.method === "first") return e.name.startsWith("FOLLOW") ? 1 : 0;
   if (l.method === "ll") return e.answer === "ε" ? 1 : 0;

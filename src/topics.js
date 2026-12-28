@@ -53,6 +53,49 @@ function title(p) {
     return "非确定有限自动机（NFA）";
   return (head || text || p.text).slice(0, 32);
 }
+// A short form means something only in the chapter that defines it. Never
+// infer equivalence from a partial title, an exercise or a hidden document.
+export function chapterAliases(c) {
+  const files = new Map((c.files || []).filter(f=>!f.failed && !f.hold && !f.overlap && !f.duplicate).map(f=>[f.id,f]));
+  const chapters = new Map();
+  if (!c.groups?.length) return chapters;
+  for (const p of c.pages) {
+    const file=files.get(p.file);
+    if (!p.ch || !p.on || p.unverified || !file ||
+        !["课件","教材"].includes(roleOf(file)) || !/[（(]/.test(p.text) ||
+        labelOf(c,p) || detect(p.text)) continue;
+    const head=title(p).normalize("NFKC").replace(/\s+/gu,"");
+    const forward=head.match(/^([\p{Script=Han}]{2,18})\(([A-Z][A-Z0-9]{1,7})\)$/u);
+    const reverse=head.match(/^([A-Z][A-Z0-9]{1,7})\(([\p{Script=Han}]{2,18})\)$/u);
+    if(!forward&&!reverse)continue;
+    const word=forward?.[1]||reverse[2], code=forward?.[2]||reverse[1];
+    if (/^(DFA|NFA)$/.test(code) || /^(?:第|图|表|练习|例题|作业|题目|答案|参考|定义|说明|以下|下列)/.test(word))continue;
+    if(!chapters.has(p.ch)) chapters.set(p.ch,new Map());
+    const dict=chapters.get(p.ch);
+    if(!dict.has(code))dict.set(code,new Set());
+    dict.get(code).add(word);
+  }
+  for (const [ch,defs] of chapters) {
+    const dict=new Map();
+    for(const [code,words] of defs) {
+      if(words.size!==1)continue;
+      const [word]=words;
+      for (const alias of [code,word+"("+code+")",code+"("+word+")"])dict.set(alias,word);
+    }
+    chapters.set(ch,dict);
+  }
+  return chapters;
+}
+
+export function labelIssue(c,p) {
+  if(!c.labels || !p.on || p.unverified) return;
+  const key=anchor(p);
+  if (!c.labels[key]) return;
+  const stamp=c.labelVersions?.[key];
+  if(stamp && stamp!==revision(p))return "原文或位置已变化，旧归类未沿用。请核对后重新命名，留空保存可清除旧归类。";
+  if(!stamp) return "旧归类缺少版本记录，请核对后保存。";
+}
+
 // Legacy courses have no revision stamp until a label is next edited.
 export function labelOf(c, p) {
   if (!c.labels) return;
@@ -60,13 +103,16 @@ export function labelOf(c, p) {
   const stamp = c.labelVersions?.[key];
   return !stamp || stamp === revision(p) ? c.labels[key] : undefined;
 }
-export function topicInfo(c, p) {
+export function topicInfo(c, p, aliases) {
   const method = detect(p.text),
     m = methods[method];
   const override = labelOf(c, p);
-  const name = override || m?.[0] || title(p);
+  const original=override || m?.[0] || title(p);
+  const automatic=!override && !m && p.ch &&
+    (aliases ?? chapterAliases(c)).get(p.ch)?.get(original.normalize("NFKC").replace(/\s+/gu,""));
+  const name=automatic || original;
   const id = hash(name.normalize("NFKC").trim(), override || m ? null : p.ch);
-  return { name, id, method };
+  return { name, id, method, ...(automatic && automatic!==original ? {alias:original} : {}) };
 }
 export function sourceRef(p) {
   return {
@@ -114,7 +160,7 @@ export function overrideRank(c, t, rank) {
   });
 }
 export function analyze(c, now = Date.now()) {
-  const rules = priorityRules(c);
+  const rules = priorityRules(c), aliases=chapterAliases(c);
   const files = new Map(
     c.files
       .filter((f) => !f.duplicate && !f.failed && !f.hold)
@@ -125,9 +171,9 @@ export function analyze(c, now = Date.now()) {
     mapping = new Map();
   for (const p of c.pages) {
     const f = files.get(p.file);
-    if (!p.on || !f || !c.groups.length || roleOf(f) === "答案" || p.unverified)
+    if (!p.on || !f || f.overlap || !c.groups.length || roleOf(f) === "答案" || p.unverified)
       continue;
-    const { name, id, method } = topicInfo(c, p),
+    const { name, id, method, alias } = topicInfo(c, p, aliases),
       role = roleOf(f),
       set = f.paperId || f.bundle || f.id;
     if (role === "试卷") papers.add(set);
@@ -168,7 +214,7 @@ export function analyze(c, now = Date.now()) {
       (f.main ? 3 : 0) +
       (["教材", "课件"].includes(role) ? 2 : 0) +
       Math.min(p.text.length, 500) / 1000;
-    t.refs.push({ id: p.id, role });
+    t.refs.push({ id: p.id, role, ...(alias ? {alias}: {}) });
     mapping.set(revision(p), { topic: t, method: method || "recall" });
     if (t.value === undefined || value > t.value) {
       t.value = value;

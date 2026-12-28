@@ -127,7 +127,8 @@ function questionBlocks(block) {
     block.length,
   ];
   const parts = cuts.slice(1).map((end, i) => block.slice(cuts[i], end));
-  return new Set(parts.map(detect).filter(Boolean)).size >= 2 ? parts : [block];
+  const skills = new Set(parts.map(detect).filter(Boolean));
+  return skills.size >= 2 || skills.has("timerPeriod") ? parts : [block];
 }
 export function editChapterRange(f, {op,index,end,value}) {
   if (f.chapter || f.failed || f.hold || f.overlap || f.duplicate)

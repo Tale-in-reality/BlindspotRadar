@@ -3,6 +3,14 @@ import { questionKey } from "./questions.js";
 
 // These cards describe the task, never a particular question's solution.
 export const coaching = {
+  timerPeriod: {
+    plain:"把输入时钟看作节拍器。预分频器决定隔多少拍加一，自动重装载值决定数到哪里再回零。",
+    inputs:"核对 TIM_CLK、PSC 和 ARR。若只给总线频率，还要先核对定时器时钟树。",
+    terms:"TIM_CLK 是定时器输入时钟，PSC 是预分频寄存器值，ARR 是自动重装载值。1 MHz 对应 1 μs 的时钟周期。",
+    use:"连续向上计数且没有重复计数，求两次溢出之间的时间。中心对齐、外部计数或重复计数要另行分析。",
+    steps:["把输入频率换成 kHz，除以 PSC + 1。","从 0 数到 ARR，包含两个端点。","用计数次数除以计数频率。频率用 kHz 时先得到毫秒，再乘 1000 换成微秒。"],
+    check:"固定时钟和 PSC 时，若 ARR + 1 翻倍，周期也应翻倍。"
+  },
   spool: {
     plain:"大家可以同时提交，打印机仍一次只印一个作业。",
     inputs:"区分正在打印的剩余页数、前方等待的页数、自己和后来者。",

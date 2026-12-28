@@ -1,19 +1,26 @@
 import { randomUUID } from "node:crypto";
-import { analyze, anchor, revision, labelOf } from "./topics.js";
+import { chapterAliases, topicInfo, roleOf, anchor, revision, labelOf, labelIssue } from "./topics.js";
 import { hash } from "./questions.js";
 
 const schema = { schemaVersion: 1, task: "group-evidence", templateVersion: 1 };
 
 // Resolve against the same allowlist as the map, not indices from an old export.
-function index(c) {
+function index(c, selection) {
   const refs = new Map();
-  for (const t of analyze(c))
-    for (const { id, role } of t.refs) {
-      const p = c.pages[id];
-      const key = anchor(p);
-      const token = hash(c.id, revision(p), role, labelOf(c, p) || "");
-      refs.set(id, { key, token, role, page: id, current: t.name });
-    }
+  if (!c.groups?.length) return refs;
+  const files = new Map(c.files.filter(f=>!f.failed && !f.duplicate && !f.hold && !f.overlap)
+    .map(f=>[f.id,roleOf(f)]));
+  const aliases=chapterAliases(c);
+  const pages=selection ? selection.map(id=>Number.isInteger(id) && c.pages[id]) : c.pages;
+  for (const p of pages) {
+    if (!p?.on || p.unverified) continue;
+    const role=files.get(p.file);
+    if (!role || role==="答案") continue;
+    const key=anchor(p);
+    const token=hash(c.id,revision(p),role,labelOf(c,p)||"");
+    const current=topicInfo(c,p,aliases).name;
+    refs.set(p.id,{key,token,role,page:p.id,current});
+  }
   return refs;
 }
 
@@ -25,7 +32,7 @@ export function exportEvidence(c, ids) {
     new Set(ids).size !== ids.length
   )
     throw Error("请选择 1～100 处不同来源");
-  const refs = index(c);
+  const refs = index(c,ids);
   const fragments = ids.map((id) => {
     const r = refs.get(id);
     if (!r) throw Error("所选来源不可用");
@@ -33,7 +40,8 @@ export function exportEvidence(c, ids) {
   });
   const batch = randomUUID();
   const selection = fragments.map((f) => f.id);
-  c.exports = [...(c.exports || []).slice(-9), { batch, selection }];
+  const groups = ids.map(id=>hash(refs.get(id).current));
+  c.exports = [...(c.exports || []).slice(-9), { batch, selection, groups }];
   return {
     ...schema,
     batch,
@@ -54,6 +62,11 @@ export function previewEvidence(c, data) {
   )
     throw Error("导出引用清单已变化");
   const live = new Map([...index(c).values()].map((r) => [r.token, r]));
+  for (const [i,f] of data.fragments.entries()) {
+    const ref=live.get(f.id);
+    if (!ref || ref.role!==f.role || (batch.groups && batch.groups[i]!==hash(ref.current)))
+      throw Error("引用的原文、来源类型、归类或纳入范围已变化，请重新导出");
+  }
   const seen = new Set();
   if (
     !Array.isArray(data.candidates) ||
@@ -82,7 +95,7 @@ export function previewEvidence(c, data) {
 
 function assign(c, rows) {
   const changes = rows.filter(
-    (r) => r.name !== (labelOf(c, c.pages[r.page]) || ""),
+    (r) => labelIssue(c,c.pages[r.page]) || r.name !== (labelOf(c, c.pages[r.page]) || ""),
   );
   if (!changes.length) return;
   c.labels ??= {};
@@ -92,6 +105,8 @@ function assign(c, rows) {
     changes.map((r) => ({
       token: r.token,
       before: labelOf(c, c.pages[r.page]) || "",
+      previousLabel: c.labels[r.key] || "",
+      previousStamp: c.labelVersions[r.key],
       key: r.key,
       after: r.name,
     })),
@@ -107,7 +122,7 @@ export function applyEvidence(c, data) {
 }
 
 export function rename(c, id, name) {
-  const r = index(c).get(id);
+  const r = index(c,[id]).get(id);
   if (!r || typeof name !== "string" || name.trim().length > 48)
     throw Error("请检查考点名称与来源");
   assign(c, [{ ...r, name: name.trim() }]);
@@ -126,6 +141,12 @@ export function undoEvidence(c) {
     )
       throw Error("来源已变化，不能撤销此次归类");
   }
-  for (const r of last) c.labels[r.key] = r.before;
+  for (const r of last) {
+    c.labels[r.key] = r.previousLabel ?? r.before;
+    if (Object.hasOwn(r,"previousLabel")) {
+      if (r.previousStamp) c.labelVersions[r.key]=r.previousStamp;
+      else delete c.labelVersions[r.key];
+    }
+  }
   c.labelUndo.pop();
 }

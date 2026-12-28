@@ -91,6 +91,10 @@ try {
   );
   await p.locator("summary").filter({ hasText: "质量报告" }).click();
   await see("可读内容已导入");
+  await p.locator("#catalog button").first().click();
+  await p.click("#main");
+  await see("取消主资料");
+  assert.match(await p.locator("#catalog button").first().innerText(),/主资料/);
   await p.check("#holdBatch");
   await p.fill("#bundle", "预留组");
   await p.setInputFiles("#files", [
@@ -153,6 +157,9 @@ try {
   await click("预览归类");
   await see("确认应用归类");
   assert(!(await read()).topics.some(t => t.name === "跨资料归类测试"));
+  await p.fill("#topicSearch","LL(1)");
+  const untouched = p.locator(".rename input").last();
+  await untouched.evaluate(el=>{el.value="尚未保存的改名";});
   await click("确认应用归类");
   await see("撤销上次归类");
   assert((await read()).topics.some(t => t.name === "跨资料归类测试"));
@@ -160,15 +167,28 @@ try {
   await p.locator("#exchange:not([open])").waitFor();
   await p.waitForFunction(() => !document.body.textContent.includes("撤销上次归类"));
   assert(!(await read()).topics.some(t => t.name === "跨资料归类测试"));
+  assert.equal(await p.inputValue("#topicSearch"),"LL(1)");
+  assert.equal(await p.locator('.topic:visible [name=evidence]:checked').count(),1);
+  assert.equal(await p.locator('.rename input').last().inputValue(),"尚未保存的改名");
   console.log("PASS 选择来源、下载、离线预览、应用与撤销");
   await click("突击计划");
   await p.fill("input[name=start]", "00:00");
   await p.fill("input[name=end]", "23:59");
+  await click("15 小时");
   await click("生成复习路线 →");
-  await see("240 分钟");
+  await see("900 分钟");
   await p.locator(".timeline").first().waitFor();
   let data = await read();
-  assert(data.plan.used > 90 && data.plan.used <= 240);
+  assert(data.plan.used > 90 && data.plan.used <= 900);
+  assert.equal(data.exam.budget,900);
+  assert(data.plan.tasks.some(t=>t.rest));
+  assert.equal(data.plan.used,data.plan.tasks.reduce((s,t)=>s+t.minutes,0));
+  assert.doesNotMatch(JSON.stringify(data.plan),/PAPER_CANARY|ANSWER_CANARY/);
+  const foundationTopic = data.topics.find(t=>t.method==="first");
+  const ll = data.topics.find(t=>t.method==="ll");
+  assert(ll.needed.includes(foundationTopic.id));
+  const order=data.plan.tasks.map(t=>t.topic);
+  assert(order.includes(foundationTopic.id) && order.indexOf(foundationTopic.id)<order.indexOf(ll.id));
   const firstVersion = data.version;
   const llrow = p.locator(".task").filter({ hasText: "LL(1)" });
   await llrow.locator("button").first().click();
@@ -237,7 +257,7 @@ try {
   assert.equal(data.history[0].helpLevel, 2);
   assert.equal(data.history[0].hintStep, 5);
   assert.equal(data.completed[0].minutes, 1);
-  assert.equal(data.exam.budget, 239);
+  assert.equal(data.exam.budget, 899);
   assert.equal(data.history[0].independent, false);
   assert.equal(data.completed.length, 1);
   assert.equal(data.history[0].reasoning.reason,"栈顶对应行，看输入选列");
@@ -279,6 +299,8 @@ try {
   assert.equal(data.completed.length, 2);
   assert(data.plan.deferred.length > 0);
   assert(data.plan.used <= 90);
+  assert(data.plan.deferred.every(t=>t.why?.trim()));
+  assert.doesNotMatch(JSON.stringify(data.plan),/PAPER_CANARY|ANSWER_CANARY/);
   assert.equal(data.topics.find((t) => t.method === "ll").state, "待复测");
   const stale = await fetch(base + "/api/action", {
     method: "POST",
@@ -741,6 +763,45 @@ try {
     "PASS 试卷去重与分值、预留及重复原件隔离、实验核对、作业答案确认重启",
   );
   await prerequisiteFlows({base,dir,p,start,stop});
+  await p.goto(base+"/library");
+  await p.fill("#course","五类来源归类");
+  const roles=["课件","教材","作业","试卷","实验"];
+  const bodies=roles.map((role,i)=>"第2章 "+(i+1)+"号材料 "+role+" 中的栈操作与入栈出栈。");
+  await p.setInputFiles("#files",roles.map((r,i)=>file(r+".txt",bodies[i])));
+  await p.click("#upload");
+  await p.locator("#catalog button").nth(4).waitFor();
+  await p.click("#home");
+  await click("确认范围，生成导读 →");
+  await see("开始第一节");
+  await click("考点地图");
+  const stack=p.locator(".topic").filter({hasText:"栈操作"}).first();
+  await stack.locator("summary").first().click();
+  for (const [i,role] of roles.entries()){
+    const row=stack.locator(".source").filter({hasText:"选入 · "+role});
+    await row.locator("summary").click();
+    assert.equal(await row.locator("pre").textContent(),bodies[i]);
+    assert.match(await row.locator('a[href^="/library"]').getAttribute("href"),/file=.+&part=0/);
+  }
+  const lessonSource=stack.locator(".source").filter({hasText:"选入 · 课件"});
+  await lessonSource.locator("input[name=title]").fill("新栈操作");
+  await lessonSource.getByRole("button",{name:"保存归类"}).click();
+  const renamed=p.locator(".topic").filter({hasText:"新栈操作"}).first();
+  await renamed.locator(".source summary").click();
+  await renamed.locator('a[href^="/library"]').click();
+  await p.fill("#text",bodies[0]+"特别说明。");
+  await p.click("#edit");
+  await p.locator("#page").filter({hasText:"已校对"}).waitFor();
+  await p.click("#home");
+  await see("资料与范围");
+  if(await p.locator("#confirm").count()) await click("确认范围，生成导读 →");
+  await click("考点地图");
+  await see("有旧归类需要核对");
+  await stack.locator("summary").first().click();
+  await see("旧归类未沿用");
+  assert.equal(await lessonSource.locator("input[name=title]").inputValue(),"");
+  await lessonSource.getByRole("button",{name:"保存归类"}).click();
+  await p.getByText("有旧归类需要核对",{exact:false}).waitFor({state:"detached"});
+  console.log("PASS 五类来源回查、校对后归类失效与手动清除");
   assert.deepEqual(errors, []);
   console.log(
     "PASS 预留组 → 4 处来源 → 排程 → 提示与草稿 → 高自信错题 → 重启复测 → 90 分钟重排 → 手机宽度",

@@ -3,7 +3,7 @@ import { verifyReflection } from "./reflection.js";
 import { grade } from "./learn.js";
 import { availableLesson, hash, matches } from "./questions.js";
 import { coaching, guidance } from "./coaching.js";
-import { sourceRef, questionKey, topicInfo, revision } from "./topics.js";
+import { chapterAliases, sourceRef, questionKey, topicInfo, revision } from "./topics.js";
 
 export function materialFor(p, c) {
   const lesson = availableLesson(c, p);
@@ -230,7 +230,8 @@ export function submit(c, l, b, now = Date.now()) {
   } = l.session;
   const { promptSeen, answerSeen } = exposure(c, l.session);
   const source = sourceRef(p);
-  const topic = topicInfo(c, p).id;
+  const aliases=chapterAliases(c);
+  const topic = topicInfo(c, p, aliases).id;
   const independent =
     !repeat &&
     !promptSeen &&
@@ -240,7 +241,7 @@ export function submit(c, l, b, now = Date.now()) {
     !c.history.some((a) => a.key === key);
   const verified = !!l.method && !p.unverified;
   const valid = new Set(
-    c.pages.filter((x) => x.on && topicInfo(c, x).id === topic).map(revision),
+    c.pages.filter((x) => x.on && topicInfo(c, x, aliases).id === topic).map(revision),
   );
   const prev = c.history.findLast(
     (a) =>

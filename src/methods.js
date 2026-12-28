@@ -36,6 +36,10 @@ export const methods = {
     15,
     "把栈写成从左到右的序列。入栈写在右边，出栈只删最右一项。",
   ],
+  timerPeriod: [
+    "定时器向上计数周期","计算",20,
+    "先确认输入是定时器时钟。计数时钟为 TIM_CLK ÷ (PSC + 1)，从 0 到 ARR 共计 ARR + 1 次。",
+  ],
   series: [
     "串联电路",
     "计算",
@@ -84,6 +88,22 @@ export const methods = {
     "取需求量相对变化率的绝对值，除以价格相对变化率的绝对值。",
   ],
 };
+// Only positive, complete forward problems and explicit period equations.
+// Configuring a target duration is the inverse problem.
+function timerPeriodTask(text) {
+  const t = text.replace(/\s+/g, "");
+  if (!/定时时间|定时周期|溢出周期|更新周期|计数周期/.test(t) ||
+      /中心对齐|中心对称|双向计数|向下计数|重复计数器|外部计数|单脉冲|不考|不计算|无需计算|(?:求|设置|配置|确定)(?:出|解)?(?:寄存器)?(?:ARR|PSC)/i.test(t)) return false;
+  const equation = /(?:\(ARR\+1\)[*×·]\(PSC\+1\)|\(PSC\+1\)[*×·]\(ARR\+1\))[\/÷]f?TIM_CLK/i;
+  if (equation.test(t)) return true;
+  const clock = t.match(/(?:TIM_CLK|定时器时钟|定时器输入频率)(?:=|为)(\d+(?:\.\d+)?)[kM]?Hz/i);
+  const psc = t.match(/PSC(?:=|为)(\d+)(?![\d.+\-*/])/i);
+  const arr = t.match(/ARR(?:=|为)(\d+)(?![\d.+\-*/])/i);
+  return Number(clock?.[1]) > 0 && Number(psc?.[1]) <= 65535 &&
+    Number(arr?.[1]) > 0 && Number(arr[1]) <= 4294967295 &&
+    /(?:计算|求|多少|多长)[^。！？]{0,100}(?:定时时间|周期)|(?:定时时间|周期)(?:是|为|有)?(?:多少|多长)/.test(t);
+}
+
 export function detect(text) {
   const t = text.normalize("NFKC");
   if (unsupported(t)) return null;
@@ -113,7 +133,10 @@ export function detect(text) {
     return "first";
   if (/NFA|非确定.{0,3}自动机|不确定.{0,3}自动机/i.test(t) && /DFA|确定化|子集构造|化为确定|转(?:换)?为确定/i.test(t))
     return "nfa";
-  if (/串联/.test(t) && /电阻|电流|电压|Ω/.test(t) && !/并联|交流/.test(t))
+  if (/PSC/i.test(t) && timerPeriodTask(t)) return "timerPeriod";
+  if (/串联/.test(t) && /电阻|电流|电压|Ω/.test(t) &&
+      !/并联|交流|谐振|寄生|开关管|变换器|浪涌|三极管|二极管|电感|电容|晶体管|非线性|等效串联电阻|分流/.test(t) &&
+      /串联电路|电阻.{0,10}串联|串联.{0,8}电阻|Ω.{0,10}串联|串联.{0,10}Ω/.test(t))
     return "series";
   if (/欧姆定律|U\s*=\s*I\s*[·×*]?\s*R\b/i.test(t)) return "ohm";
   if (/需求价格弹性/.test(t)) return "elasticity";
@@ -184,6 +207,22 @@ function grammar(i, table) {
   };
 }
 function problem(key, i) {
+  if (key === "timerPeriod") {
+    const clock = [48,72,80,96][i % 4], divisor = [1,2,4][i % 3];
+    const psc = clock * divisor - 1, arr = 249 + i * 50;
+    const count = arr + 1, period = count * divisor;
+    return {
+      prompt: "STM32 定时器连续向上计数，每次溢出清零，无重复计数。TIM_CLK 为 "+clock+" MHz，PSC = "+psc+"，ARR = "+arr+"。求计数时钟、每周期计数次数和溢出周期，只填数值。",
+      kind:"number",
+      fields:["计数时钟 / kHz","每周期计数次数","溢出周期 / μs"],
+      answers:[String(1000/divisor),String(count),String(period)],
+      steps:[
+        "计数时钟 = "+clock+" × 1000 ÷ ("+psc+" + 1) = "+(1000/divisor)+" kHz。",
+        "从 0 数到 "+arr+"，共 "+count+" 个时钟周期。",
+        "每次计数用时 "+divisor+" μs，溢出周期 = "+count+" × "+divisor+" = "+period+" μs。"
+      ]
+    };
+  }
   if (key === "spool") {
     const a = i + 2, b = 2 + (i*3)%7, own = 2 + (i*5)%9;
     const ahead = i % 3 === 2 ? 0 : b;
@@ -401,6 +440,10 @@ export function lessonFor(key) {
     cacheTime: [
       "每次访问都要先查 Cache，找不到时才支付额外等待时间。",
       "本例只考虑单级串行查询。若给的是未命中总时间，先扣掉其中的查询时间。",
+    ],
+    timerPeriod: [
+      "定时器先把输入时钟分慢，再数够一轮。每次加一需要 PSC + 1 个输入时钟，一轮共 ARR + 1 次。",
+      "本例限定连续向上计数、没有重复计数。T = (PSC + 1) × (ARR + 1) ÷ TIM_CLK。时钟用 Hz 时，结果为秒。"
     ],
     series: [
       "把串联电阻看成同一根水管上的两段阻力。沿途电流相同，电源电压分摊在各段上。",

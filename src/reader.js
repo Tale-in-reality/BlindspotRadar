@@ -1,6 +1,6 @@
 import { directSteps } from "./tutor.js";
 import { verifiedTask } from "./verify-task.js";
-import { hash, roleOf, revision, topicInfo, labelOf } from "./topics.js";
+import { chapterAliases, hash, roleOf, revision, topicInfo, labelOf } from "./topics.js";
 import { methods } from "./methods.js";
 import { matches } from "./questions.js";
 import { ask } from "./model.js";
@@ -220,6 +220,7 @@ export function syllabus(c, blocked) {
   const files = new Map(
       c.files.filter((f) => !f.duplicate).map((f) => [f.id, f]),
     ),
+    aliases=chapterAliases(c),
     items = [],
     seen = new Set(),
     questions = [];
@@ -227,7 +228,7 @@ export function syllabus(c, blocked) {
     const text = source(c, p, blocked, files.get(p.file));
     if (!text || matches(p.text).length) continue;
     const role = roleOf(files.get(p.file)),
-      topic = topicInfo(c, p);
+      topic = topicInfo(c, p, aliases);
     const heading = text
       .slice(0, 160)
       .match(/^[ \t]*\d+(?:\.\d+){1,2}[ \t]*([\p{L}][^\n]{1,29})$/mu);

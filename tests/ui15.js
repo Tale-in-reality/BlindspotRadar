@@ -6,6 +6,9 @@ import path from "node:path";
 import assert from "node:assert/strict";
 const root = process.argv[2],
   url = "http://127.0.0.1:4397";
+if (process.argv[3] !== "resume" && (!root || !fs.statSync(root, {throwIfNoEntry:false})?.isDirectory())) {
+  throw Error("请用 npm run test:library -- <编译原理样本目录>，此专项需要配套习题、样卷和图片。");
+}
 const child = spawn(process.execPath, ["src/server.js"], {
   env: {
     ...process.env,

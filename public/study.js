@@ -96,7 +96,7 @@ function mapView() {
   const numbers = new Map(ts.map((t, i) => [t.id, i + 1]));
   return `<div class="box study"><small>从资料到考点</small><h2>考点地图</h2>
     <p>仅统计范围内的材料。优先级依据原文强调、来源种类和练习线索，出现次数不代表命题概率。</p>
-    ${paperView()}
+    <div id="mapPapers">${paperView()}</div>
     <details><summary>分级规则 · 第 ${c.priority.version} 版</summary>
     <p>原文强调或来源种类达到门槛时标 S。其余考点有作业、多份资料（至少一份非试卷）或达到试卷门槛时标 A。拓展和选读标 C，其余标 B。手动调整优先，选择「自动」可撤销。</p>
     <form class="row" id="priority"><label>S 级最少来源种类<input required type="number" name="roles" min="2" max="6" value="${c.priority.roles}"></label>
@@ -108,20 +108,26 @@ function mapView() {
     <div class="row">${btn("导出所选引用", "exportEvidence", "", "ghost")}
     <input type="file" id="evidenceFile" accept=".json">${btn("预览归类", "previewEvidence", "", "ghost")}</div>
     <div id="evidencePreview"></div></details>
-    ${c.canUndoLabels ? btn("撤销上次归类", "undoEvidence", "", "ghost") : ""}
+    <div id="labelUndo">${undoControl()}</div>
     <div class="filterbar"><input type="search" id="topicSearch" aria-label="搜索考点" placeholder="搜索考点或资料名">
     <select id="ability" aria-label="能力筛选"><option value="">全部能力</option>${["记忆", "理解", "计算", "应用", "综合"].map((a) => "<option>" + a + "</option>").join("")}</select>
     <select id="tier" aria-label="按优先级筛选"><option value="">全部优先级</option>${[..."SABC"].map((a) => "<option>" + a + "</option>").join("")}</select></div>
     <div id="topicCount" role="status">共 ${ts.length} 个考点</div>
-    ${ts
-      .map(
-        (t, i) => `<section class="part topic" data-topic="${i}">
+    <div id="mapTopics">${ts.map((t,i)=>topicCard(t,i,ts,numbers)).join("")}</div>
+    </div>`;
+}
+function undoControl() {
+  return c.canUndoLabels ? btn("撤销上次归类","undoEvidence","","ghost") : "";
+}
+function topicCard(t,i,ts,numbers) {
+  return `<section class="part topic" data-topic="${i}">
       <div class="row"><h3>${rankBadge(t)}${h(t.name)} <em> #${i + 1}</em></h3>${starter(t, t.canPractice ? "学习与练习" : "阅读材料")}</div>
       <p>${h(t.reason)} · ${t.abilities.join(" / ")} · ${t.minutes} 分钟</p>
       <div class="tags">${t.roles.map((x) => "<span>" + h(x) + "</span>").join("")}<span>${t.totalPapers ? "试卷 " + t.papers + " 套 / 共 " + t.totalPapers + " 套" : "暂无试卷证据"}</span><span>${t.state}</span></div>
       ${t.needed.length ? '<p class="muted">必要前置 · ' + t.needed.map((k) => {const p=ts[numbers.get(k)-1];return h(p.name)+(skipReason(p)?"（"+h(skipReason(p))+"）":"");}).join("、") + "</p>" : ""}
       ${t.missing ? '<p class="warn">' + h(t.blockReason || "一个前置已离开当前范围，请重新设置。") + '</p>' : ""}
       ${bridgeNote(t)}
+      ${t.refs.some(r=>c.pages[r.id].labelIssue) ? '<p class="warn">有旧归类需要核对，请展开来源。</p>' : ""}
       <details><summary>核对 ${t.refs.length} 处来源与分级</summary>
         ${t.originals?.length ? `<div class="part originals"><small>同方法原题 · 展开后记录查看</small>
           ${t.originals.map(x=>{
@@ -136,14 +142,58 @@ function mapView() {
         <p>按方法或章内标题归组。给不同资料填入相同名称可归到一起，留空恢复自动归类。</p>
         ${t.refs
           .map(
-            (r) => `<div class="source"><label><input type="checkbox" name="evidence" value="${r.id}">选入 · ${r.role}</label> ${ref(c.pages[r.id])}
+            (r) => `<div class="source"><label><input type="checkbox" name="evidence" value="${r.id}">选入 · ${r.role}</label>
+          ${r.alias ? "<small>同章别名 · "+h(r.alias)+" → "+h(t.name)+"</small>" : ""}
+          ${c.pages[r.id].labelIssue ? '<p class="warn">'+h(c.pages[r.id].labelIssue)+'</p>' : ""}
+          ${ref(c.pages[r.id])}
           <form class="row rename" data-id="${r.id}"><input name="title" maxlength="48" placeholder="手动设置考点名" value="${h(c.pages[r.id].label)}"><button class="ghost">保存归类</button></form></div>`,
           )
           .join("")}
-      </details></section>`,
-      )
-      .join("")}
-    </div>`;
+      </details></section>`;
+}
+
+// Only label operations keep the same source pages. Keep other edits and the
+// current search intact. Rebuild changed rows and any renumbered dependencies.
+function refreshTopicMap(previous) {
+  const container=$("#mapTopics");
+  if(!container || previous.id!==c.id) return show("map");
+  const rows = [...container.children];
+  const oldIndex=new Map(previous.topics.map((t,i)=>[t.id,i]));
+  const numbers=new Map(c.topics.map((t,i)=>[t.id,i+1]));
+  const selection=new Set(Array.from(container.querySelectorAll('[name=evidence]:checked'),x=>x.value));
+  const edits=new Map(Array.from(container.querySelectorAll(".rename"),f=>[f.dataset.id,f.elements.title.value]));
+  const oldOpen=new Set(rows.flatMap(row=>row.querySelector(":scope > details[open]")?
+    Array.from(row.querySelectorAll(".rename"),x=>x.dataset.id):[]));
+  const result=document.createDocumentFragment();
+  const tpl=document.createElement("template");
+  for (const [i,t] of c.topics.entries()) {
+    const j=oldIndex.get(t.id),old=previous.topics[j];
+    if (i===j && JSON.stringify(t)===JSON.stringify(old)
+        && t.needed.every(id=>oldIndex.get(id)+1===numbers.get(id))
+        && t.refs.every(({id})=>previous.pages[id].label===c.pages[id].label && previous.pages[id].labelIssue===c.pages[id].labelIssue)) {
+      result.append(rows[j]);
+      continue;
+    }
+    tpl.innerHTML=topicCard(t,i,c.topics,numbers);
+    const row=tpl.content.firstElementChild;
+    row.querySelector(":scope > details").open=t.refs.some(r=>oldOpen.has(String(r.id)));
+    for (const f of row.querySelectorAll(".rename")) {
+      const id=f.dataset.id;
+      const checked=f.closest(".source").querySelector("[name=evidence]");
+      checked.checked=selection.has(id);
+      if (edits.has(id) && previous.pages[id].label===c.pages[id].label)
+        f.elements.title.value=edits.get(id);
+    }
+    result.append(row);
+  }
+  container.replaceChildren(result);
+  $("#labelUndo").innerHTML=undoControl();
+  $("#mapPapers").innerHTML=paperView();
+  $("#exchange").open=false;
+  $("#evidenceFile").value="";
+  $("#evidencePreview").replaceChildren();
+  delete $("#evidencePreview").payload;
+  filterTopics();
 }
 function filterTopics() {
   const q = $("#topicSearch").value.trim().toLowerCase(),
@@ -157,7 +207,7 @@ function filterTopics() {
       (rank && rank !== t.rank) ||
       (ability && !t.abilities.includes(ability)) ||
       (q &&
-        ![t.name, ...t.refs.map((r) => c.pages[r.id].name)].some((x) =>
+        ![t.name, ...t.refs.flatMap((r) => [c.pages[r.id].name,r.alias||""])].some((x) =>
           x.toLowerCase().includes(q),
         ))
     );
