@@ -1,7 +1,12 @@
+import { simulationOptions } from "./simulation.js";
+import { sprint } from "./sprint.js";
+import { learningOutcomes, recordExamResult } from "./outcomes.js";
+import { mockHistory, causes } from "./exam-report.js";
 import { pathway, reviseDiagnosis } from "./pathway.js";
 import {runLab,labView,mockPapers} from "./lab.js";
 import { concepts } from "./focus.js";
 import { transfer } from "./transfer.js";
+import {guideStep,guidedView} from "./guided.js";
 import {webStudy} from "./web-study.js";
 import { syllabus } from "./reader.js";
 import { teach,tutorView,comparisonView } from "./tutor-session.js";
@@ -15,13 +20,14 @@ import { ingest, rebuild, getMedia, splitPdf } from "./intake.js";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { initialize } from "./runtime.js";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {initProvider,providerStatus,configure} from "./provider.js";
 import {searchCourse} from "./retrieval.js";
 import { ask,aiLesson, aiOverview } from "./model.js";
-import { coaching } from "./coaching.js";
+import { foundation } from "./coaching.js";
 import { guide } from "./learn.js";
 import {
   analyze,
@@ -37,12 +43,13 @@ import {
   overrideRank,
 } from "./topics.js";
 import { matches } from "./questions.js";
-import { paperEvidence, isolation } from "./papers.js";
+import { examView, changeBasis } from './exam-basis.js';
+import { isolation } from "./papers.js";
 import { homework, linkAnswer } from "./homework.js";
 import { labs } from "./labs.js";
 import { importReport, editChapterRange } from "./scope.js";
 import { manual } from "./manual.js";
-import { configuration, finishTask, replan, planCourses } from "./planner.js";
+import { configuration, finishTask, recordAttemptTime, replan, planCourses } from "./planner.js";
 import {
   current,
   materialFor,
@@ -52,16 +59,17 @@ import {
   saveDraft,
   recordExposure,
   startQuestion,
+  readerPracticeKind,
+  startReaderPractice,
   unseenKeys,
   submit,
   upgrade,
 } from "./training.js";
-if (existsSync(".env")) process.loadEnvFile(".env");
-const port = Number(process.env.PORT || 4321),
-  host = "127.0.0.1:" + port,
-  dir = process.env.STUDY_DATA || "data";
+const studySchema = 10;
+const { dev, test, port, dir } = initialize();
+const host = "127.0.0.1:" + port;
 mkdirSync(join(dir, "files"), { recursive: true });
-initProvider(dir);
+initProvider(dir, dev || test ? "" : undefined);
 const db = new DatabaseSync(join(dir, "study.sqlite"));
 db.exec(
   "CREATE TABLE IF NOT EXISTS courses(id TEXT PRIMARY KEY, updated INTEGER, content TEXT)",
@@ -80,10 +88,10 @@ function read(id) {
         "null",
     ),
   );
-  if (course && course.studySchema < 5) {
-    rebuild(course);
+  if (course && course.studySchema < studySchema && !course.lab) {
+    rebuild(course, false, { refreshQuestions: true });
     refreshPlan(course);
-    course.studySchema = 5;
+    course.studySchema = studySchema;
   }
   return course;
 }
@@ -100,6 +108,7 @@ function refreshPlan(c) {
   return topics;
 }
 function persist(c) {
+  delete c.planOnlySince;
   c.version++;
   save.run(c.id, Date.now(), JSON.stringify(c));
 }
@@ -130,6 +139,9 @@ function commit(c, refresh, daily = sharedDaily()) {
     const updatePlan = db.prepare("UPDATE courses SET content=? WHERE id=?");
     for (const other of others) {
       if (other.exam.exam <= now) continue;
+      // Keep the first compatible version across consecutive external replans.
+      // A write on this course (including a draft) closes the window in persist().
+      other.planOnlySince ??= other.version;
       other.version++;
       updatePlan.run(JSON.stringify(other), other.id);
     }
@@ -144,7 +156,9 @@ function commit(c, refresh, daily = sharedDaily()) {
 function view(c, library = false, calculated, browse = false) {
   if(c.lab) {
     if(library)throw Error("请先结束课堂或交卷，再进入资料中心");
-    return labView(c);
+    const result = labView(c);
+    if (c.lab.phase === "report") result.lab.causes = causes;
+    return result;
   }
   const lesson = c.lessons[c.active],
     q = current(lesson);
@@ -156,8 +170,20 @@ function view(c, library = false, calculated, browse = false) {
   const blocked = isolation(c.files);
   const topics = library ? [] : (calculated ?? analyze(c));
   const sy = library || practicing ? undefined : syllabus(c,blocked);
+  if (sy) {
+    const pending = Object.values(c.lessons).some(l => l.session || l.stage === "practice");
+    for (const chapter of sy.chapters) for (const section of chapter.sections) {
+      for (const row of section.rows) {
+        if (!pending || c.lessons[row.id]?.session)
+          row.practice = readerPracticeKind(c, c.pages[row.id], blocked);
+      }
+    }
+    sy.pendingPractice = pending;
+  }
   const visibleClips = c.clips?.filter(x => !hidden.has(x.file) && !blocked(JSON.stringify(x)));
   const validRefs = new Set(c.pages.filter((p) => p.on).map(revision));
+  const log = library || practicing ? null : mockHistory(c);
+  const simulations = log && simulationOptions(c);
   return {
     id: c.id,
     name: c.name,
@@ -173,12 +199,17 @@ function view(c, library = false, calculated, browse = false) {
       hidePreview: matches(p.text.slice(0, 90)).length > 0,
     })),
     comparison: library || practicing ? undefined : comparisonView(c,blocked),
-    practiceLab:library||practicing?undefined:{papers:mockPapers(c),log:c.mockLog||[]},
+    practiceLab: log && {
+      papers:mockPapers(c), simulations, log,
+      unavailable:(c.mockLog?.length || 0) - log.length,
+    },
+    sprint: library || practicing ? undefined : sprint(c,blocked),
+    outcomes: library || practicing ? undefined : learningOutcomes(c),
     syllabus: sy,
     concepts: sy ? concepts(c,sy) : undefined,
     tutorials: library || practicing ? undefined : tutorView(c,blocked),
     overview: c.overview,
-    papers: library ? undefined : paperEvidence(c),
+    ...(log ? examView(c, topics, simulations) : {}),
     canUndoLabels: Boolean(c.labelUndo?.length),
     priority: priorityRules(c),
     homework: library ? homework(c) : undefined,
@@ -215,7 +246,7 @@ function view(c, library = false, calculated, browse = false) {
       }),
     files: c.files.map(({ results, originalResults, ...f }) => ({
       ...f,
-      pendingOCR:library?results.flatMap((r,i)=>r.ocr&&!r.checked?[{i,loc:r.loc,uncertain:r.uncertain}]:[]):undefined,
+      pendingOCR:library && !hidden.has(f.id) && !f.duplicate ?results.flatMap((r,i)=>r.ocr&&!r.checked?[{i,loc:r.loc,uncertain:r.uncertain}]:[]):undefined,
       report: importReport({ ...f, results }),
       packet:
         hidden.has(f.id) || f.duplicate || !f.packet
@@ -239,8 +270,9 @@ function view(c, library = false, calculated, browse = false) {
         : !library && lesson
           ? {
               ...lesson,
-              path: lesson.stage === "lesson" ? pathway(lesson,c.pages[c.active]) : undefined,
-              foundation: lesson.stage === "lesson" ? coaching[lesson.method] : undefined,
+              guided: guidedView(c,lesson,blocked),
+              path: lesson.stage === "lesson" ? pathway(lesson,c.pages[c.active],blocked) : undefined,
+              foundation: lesson.stage === "lesson" ? foundation(lesson.method,blocked) : undefined,
               freshCount: unseenKeys(c,lesson).size,
               questions: undefined,
               session: undefined,
@@ -281,7 +313,7 @@ async function upload(r) {
     : {
         id: randomUUID(),
         version: 0,
-        studySchema: 5,
+        studySchema,
         name,
         scope,
         start,
@@ -374,9 +406,10 @@ async function update(c, b) {
     };
   }
   if(b.action==="lab"){
+    const timing = c.lab?.phase === "exam" || (c.lab?.phase === "solve" && !!c.lab.origin);
     await runLab(c,b);
     if(read(c.id).version!==b.version)throw Error("进度已更新，请刷新页面");
-    persist(c);
+    commit(c, (timing || ["grade", "undoGrade"].includes(b.op)) && c.lab?.phase === "report");
     if(b.op==="save"&&c.lab?.phase!=="report")return {version:c.version};
     return view(c);
   }
@@ -384,6 +417,13 @@ async function update(c, b) {
   const p = Number.isInteger(b.id) ? c.pages[b.id] : null,
     L = c.lessons[c.active];
   switch (b.action) {
+    case "guided":
+      guideStep(c,b,isolation(c.files));
+      break;
+    case "recordExamResult":
+      if (L?.stage === "practice") throw Error("请先完成独立练习");
+      recordExamResult(c,b);
+      break;
     case "transfer": {
       if(typeof b.other!=="string"||!b.other||b.other===c.id)throw Error("请选择另一门课");
       const other=read(b.other);
@@ -424,6 +464,12 @@ async function update(c, b) {
     }
     case "linkAnswer":
       linkAnswer(c, b.question, b.choice,b.note,b.fingerprint);
+      break;
+    case "teacher":
+    case "undoTeacher":
+    case "confirmPast":
+      if (L?.stage === "practice") throw Error("请先完成独立练习");
+      changeBasis(c, analyze(c), b);
       break;
     case "plan":
       if (!c.groups.length) throw Error("请先确认复习范围");
@@ -607,6 +653,15 @@ async function update(c, b) {
         c.active = null;
       }
       break;
+    case "readerPractice": {
+      const blocked = isolation(c.files);
+      const section = syllabus(c, blocked)?.chapters.flatMap(ch => ch.sections)
+        .find(s => s.key === b.section);
+      if (!p || !section?.rows.some(row => row.id === p.id))
+        throw Error("教材或范围已变化，请刷新后重新选节");
+      startReaderPractice(c, p, blocked);
+      break;
+    }
     case "open":
     case "train":
     case "ai": {
@@ -683,7 +738,8 @@ async function update(c, b) {
       const elapsed = c.history.at(-1).elapsed;
       const minutes =
         b.minutes ?? Math.max(1, Math.min(1440, Math.ceil(elapsed / 60000)));
-      finishTask(c, topic, Date.now(), minutes);
+      const at = Date.now();
+      if (!finishTask(c, topic, at, minutes)) recordAttemptTime(c, topic, at, minutes);
       break;
     }
     case "probe":
@@ -698,11 +754,11 @@ async function update(c, b) {
           !analyze(c).some(t=>t.repairPage===p.id && t.attemptId===b.attemptId))
         throw Error("补习任务已变化，请刷新盲区列表");
       c.active=p.id;
-      revisitError(c.lessons[p.id]);
+      revisitError(c.lessons[p.id],isolation(c.files));
       break;
     }
     case "remedy":
-      revisitError(L);
+      revisitError(L,isolation(c.files));
       break;
     case "review":
       if (!L) throw Error("请先选择课堂");
@@ -751,6 +807,7 @@ async function update(c, b) {
     "manage",
     "plan",
     "finish",
+    "teacher", "undoTeacher", "confirmPast",
     "rank",
     "priority",
     "applyEvidence",
@@ -771,6 +828,7 @@ async function update(c, b) {
     topics,
     [
       "browse",
+      "teacher", "undoTeacher", "confirmPast",
       "rank",
       "priority",
       "require",
@@ -789,15 +847,19 @@ const assets = {
   "/library.js": ["library.js", "text/javascript"],
   "/slides.js": ["slides.js", "text/javascript"],
   "/library.css": ["library.css", "text/css"],
+  "/outcomes.js": ["outcomes.js", "text/javascript"],
+  "/sprint.js": ["sprint.js", "text/javascript"],
+  "/sprint.css": ["sprint.css", "text/css"],
   "/lab.js": ["lab.js","text/javascript"],
   "/tutor.js": ["tutor.js", "text/javascript"],
+  "/basis.js": ["basis.js", "text/javascript"],
   "/study.js": ["study.js", "text/javascript"],
   "/study.css": ["study.css", "text/css"],
   "/cloud.js":["cloud.js","text/javascript"],
   "/app.js": ["app.js", "text/javascript"],
   "/style.css": ["style.css", "text/css"],
 };
-createServer(async (r, s) => {
+const server = createServer(async (r, s) => {
   const json = (v, status = 200) => {
     s.writeHead(status, {
       "Content-Type": "application/json; charset=utf-8",
@@ -824,6 +886,7 @@ createServer(async (r, s) => {
       }
       if (path === "/api/list")
         return json({
+          ...(dev ? {development:true} : {}),
           ai:providerStatus().ready,provider:providerStatus(),
           courses: db
             .prepare(
@@ -906,6 +969,20 @@ createServer(async (r, s) => {
         Number(r.headers["content-length"]) > 100e6
       )
         throw Error("单批最多 100 MB");
+      if (path === "/api/backups") {
+        if (r.headers.origin !== "http://" + host || r.headers["x-radar"] !== "backups" ||
+            Number(r.headers["content-length"]) > 512) throw Error("请从本机备份窗口操作");
+        const chunks = [];
+        for await (const chunk of r) chunks.push(chunk);
+        const b = JSON.parse(Buffer.concat(chunks));
+        if (!["list","create","restore"].includes(b?.op)) throw Error("未知备份操作");
+        const {listBackups,createBackup,restoreBackup} = await import("./backup.js");
+        if (db.prepare("SELECT 1 FROM courses WHERE json_extract(content,'$.lab.phase') IN ('exam','solve') LIMIT 1").get())
+          throw Error("请先完成正在进行的考试或课堂作答");
+        if (b.op === "create") createBackup(db,dir);
+        const restored = b.op === "restore" ? restoreBackup(db,dir,b.id) : {};
+        return json({items:listBackups(dir), ...restored});
+      }
       if (path === "/api/provider") {
         if (
           r.headers.origin !== "http://" + host ||
@@ -951,6 +1028,15 @@ createServer(async (r, s) => {
         for await (let chunk of r) bytes.push(chunk);
         const b = JSON.parse(Buffer.concat(bytes)),
           c = read(b.course);
+        // Only rebase an in-progress answer onto the latest stored plan. Never
+        // accept stale configuration, source edits or a previous draft revision.
+        if (c && Number.isSafeInteger(b.version) && b.version >= c.planOnlySince && b.version < c.version) {
+          const labWrite = b.action === "lab" && ["exam", "solve"].includes(c.lab?.phase) &&
+            ["save", "submit"].includes(b.op);
+          const lessonWrite = !c.lab && c.lessons[c.active]?.stage === "practice" &&
+            ["draft", "answer"].includes(b.action);
+          if (labWrite || lessonWrite) b.version = c.version;
+        }
         if (!c || c.version !== b.version)
           throw Error("进度已变化，请刷新页面");
         if(r.headers["x-provider"]&&r.headers["x-provider"]!==providerStatus().epoch)throw Error("模型已切换，请刷新页面");
@@ -961,4 +1047,15 @@ createServer(async (r, s) => {
   } catch (e) {
     json({ error: e.message }, 400);
   }
-}).listen(port, "127.0.0.1", () => console.log("盲点雷达 http://" + host));
+});
+export const ready = new Promise((resolve, reject) => {
+  function failed(error) {
+    reject(error.code === "EADDRINUSE" ? Error(`端口 ${port} 已被占用，请先关闭占用该端口的程序。`) : error);
+  }
+  server.once("error", failed);
+  server.listen(port, "127.0.0.1", () => {
+    server.off("error", failed);
+    console.log((dev ? "盲点雷达 · 开发版 · 独立数据" : "盲点雷达") + " http://" + host);
+    resolve();
+  });
+});

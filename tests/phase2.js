@@ -18,7 +18,7 @@ async function start() {
   server = spawn(process.execPath, ["src/server.js"], {
     windowsHide: true,
     env: {
-      ...process.env,
+      ...process.env, STUDY_TEST: "1", DEEPSEEK_API_KEY: "", AI_KEY: "", VISION_MODEL: "",
       PORT: String(port),
       STUDY_DATA: dir,
       AI_ENDPOINT: "",

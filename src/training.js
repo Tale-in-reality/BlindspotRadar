@@ -1,11 +1,13 @@
+import { eligible, evidenceFor, questionVersion } from "./outcomes.js";
 import { diagnose, pathway } from "./pathway.js";
 import { grade } from "./learn.js";
-import { availableLesson, hash, matches } from "./questions.js";
-import { coaching, guidance } from "./coaching.js";
+import { teachingLesson, hash, matches } from "./questions.js";
+import { isolation } from "./papers.js";
+import { coaching, foundation, guidance } from "./coaching.js";
 import { sourceRef, questionKey, topicInfo, revision } from "./topics.js";
 
 export function materialFor(p, c) {
-  const lesson = availableLesson(c, p);
+  const lesson = teachingLesson(c, p, isolation(c?.files || []));
   if (lesson && !p.unverified) return lesson;
   return {
     concept: "原文阅读",
@@ -26,6 +28,41 @@ export function unseenKeys(c, l) {
   const seen = new Set([...(c.seen || []), ...c.history.map(a => a.key || questionKey(a))]);
   return new Set(l.questions.map(questionKey).filter(k => !seen.has(k) && !c.exposures?.[k]));
 }
+// The reader only presents availability. Select again on the server at start,
+// before changing the current lesson, the attempt or the exposure ledger.
+function readerChoice(c, p, blocked) {
+  if (!p?.on || p.unverified || !c.groups?.length) return;
+  const material = teachingLesson(c, p, blocked);
+  if (!material?.questions.length || blocked(JSON.stringify(material.example))) return;
+  const saved = c.lessons[p.id];
+  if (saved && (saved.method !== material.method ||
+      saved.questions.length !== material.questions.length ||
+      saved.questions.some((q,i) => questionVersion(q) !== questionVersion(material.questions[i])))) return;
+  const lesson = saved ?? {...material, index: 0, stage: "lesson"};
+  if (lesson.session) return {kind: "resume"};
+  if (material.method === "recall") return {kind: "recall"};
+  const fresh = unseenKeys(c, material);
+  const index = material.questions.findIndex(q => !q.unverified &&
+    fresh.has(questionKey(q)) && !blocked(JSON.stringify(q)));
+  return {kind: index < 0 ? "review" : "fresh", lesson, index};
+}
+export function readerPracticeKind(c, p, blocked) {
+  return readerChoice(c, p, blocked)?.kind;
+}
+export function startReaderPractice(c, p, blocked) {
+  if (Object.values(c.lessons).some(l => l.session || l.stage === "practice"))
+    throw Error("请先完成进行中的练习");
+  const choice = readerChoice(c, p, blocked);
+  if (choice?.kind !== "fresh") throw Error("本段暂无可用的未见题，请刷新教材");
+  const {lesson, index} = choice;
+  c.lessons[p.id] = lesson;
+  c.active = p.id;
+  lesson.index = index;
+  delete lesson.result;
+  startQuestion(c, lesson);
+  c.first ??= Date.now();
+}
+
 export function startQuestion(c, l, advance = false) {
   if (!l?.questions.length) throw Error("本段没有可核验的练习");
   delete l.remedy;
@@ -48,9 +85,14 @@ export function startQuestion(c, l, advance = false) {
       if (n === l.questions.length - 1) l.index = first % l.questions.length;
     }
     const key = questionKey(current(l));
+    // The train action selects the new lesson before it updates c.active.
+    const id = Object.keys(c.lessons || {}).find(id => c.lessons[id] === l) ?? c.active;
     l.session = {
       key,
+      questionVersion: questionVersion(current(l)),
+      sourceRevision: c.pages?.[id] && revision(c.pages[id]),
       repeat: seen.has(key),
+      unseenAtStart: !seen.has(key) && !c.exposures?.[key],
       started: Date.now(),
       helpLevel: 0,
       draft: [],
@@ -63,12 +105,12 @@ export function startQuestion(c, l, advance = false) {
 
 // Keep the submitted attempt immutable. Corrections are a separate, assisted
 // session on the same question, followed by the normal unseen-question search.
-export function revisitError(l) {
+export function revisitError(l, blocked = () => false) {
   if (l?.stage !== "result" || !l.result.errors.length)
     throw Error("请从错题进入补习");
   const q = current(l);
   const mistake = l.result.errors[0];
-  const card = coaching[l.method];
+  const card = foundation(l.method,blocked);
   const focus = {
     spool: mistake.name.includes("等待") ? 1 : 2,
     first: mistake.name.startsWith("FOLLOW") ? 2 : 1,
@@ -79,11 +121,14 @@ export function revisitError(l) {
   l.remedy = {
     focus: d?.focus,
     advice: d?.advice,
-    alternate: d?.repeated ? pathway(l,{text:""})?.contrast || "把每一步的输入和输出分两列，找出第一次偏离参考值的位置。" : undefined,
+    alternate: d?.repeated ? pathway(l,{text:""},blocked)?.contrast || "把每一步的输入和输出分两列，找出第一次偏离参考值的位置。" : undefined,
     field: mistake.name,
-    rule: card?.steps[focus] || l.points[0] || l.intro,
+    rule: card?.steps[focus ?? d?.focus] || l.points[0] || l.intro,
     check: [mistake.help,card?.check].filter(Boolean).join(" "),
   };
+  for (const k of ["advice","alternate","rule","check"]) {
+    if (l.remedy[k] && blocked(l.remedy[k])) delete l.remedy[k];
+  }
   l.session = {
     key: questionKey(q),
     repeat: true,
@@ -171,6 +216,7 @@ export function practiceView(c, l) {
     practicing: true,
     lesson: {
       stage: "practice",
+      recall: l.method === "recall",
       index: l.index,
       question: { prompt: q.prompt, fields: q.fields },
       started: l.session.started,
@@ -195,12 +241,19 @@ export function practiceView(c, l) {
     },
   };
 }
-export function submit(c, l, b, now = Date.now()) {
+export function submit(c, l, b, clock) {
+  // Only offline simulations supply a clock. In production, opening the question
+  // (not leaving a draft open until tomorrow) starts the retention check.
+  const now = clock ?? Date.now();
   if (l?.stage !== "practice" || !l.session) throw Error("请勿重复提交");
   const q = current(l),
     p = c.pages[c.active],
     { key, repeat, helpLevel, started } = l.session;
-  if (b.key && b.key !== key) throw Error("当前题目已变化，请刷新");
+  if (!p?.on || p.unverified || c.reserved?.includes(key) || key !== questionKey(q) ||
+      (b.key && b.key !== key) ||
+      (l.session.questionVersion && l.session.questionVersion !== questionVersion(q)) ||
+      (l.session.sourceRevision && l.session.sourceRevision !== revision(p)))
+    throw Error("当前题目或资料已变化，请刷新并核对范围");
   const errors = grade(q, b.answers);
   if (l.method === "nfa") {
     const initial = q.prompt.match(/初态为 (\d+)/)?.[1];
@@ -222,33 +275,20 @@ export function submit(c, l, b, now = Date.now()) {
   const { promptSeen, answerSeen } = exposure(c, l.session);
   const source = sourceRef(p);
   const topic = topicInfo(c, p).id;
-  const independent =
-    !repeat &&
-    !promptSeen &&
-    !answerSeen &&
-    !helpLevel &&
-    confidence !== 1 &&
-    !c.history.some((a) => a.key === key);
-  const verified = !!l.method && !p.unverified;
-  const valid = new Set(
-    c.pages.filter((x) => x.on && topicInfo(c, x).id === topic).map(revision),
-  );
-  const prev = c.history.findLast(
-    (a) =>
-      a.verified &&
-      !c.reserved?.includes(a.key) &&
-      a.method === l.method &&
-      valid.has(a.source?.revision),
-  );
-  const delayed = !!(
-    prev &&
-    prev.independent &&
-    !prev.errors.length &&
-    prev.confidence !== 1 && prev.confidence !== 2 && confidence !== 2 &&
-    now - prev.at >= 86400000 &&
-    independent
-  );
+  const verified = !!l.method && !p.unverified && !c.reserved?.includes(key);
+  const independent = verified && l.method !== "recall" && l.session.unseenAtStart === true &&
+    !repeat && !promptSeen && !answerSeen &&
+    helpLevel === 0 && !hintUsed && !reviewed && !solution && !l.session.manual &&
+    [3, 4].includes(confidence) &&
+    !c.history.some((a) => (a.key || questionKey(a)) === key);
+  const prev = c.history.findLast(a => a.topic === topic && a.method === l.method);
+  const page = prev && c.pages.find(x => x.file === prev.source?.file && revision(x) === prev.source.revision);
+  const baseline = prev && eligible(c, prev, page, now, clock !== undefined) ? prev : null;
+  const opened = clock ?? started;
   l.result = {
+    started: opened,
+    unseenAtStart: l.session.unseenAtStart === true,
+    simulated: clock !== undefined,
     errors,
     answers: b.answers,
     correct: q.answers,
@@ -264,16 +304,19 @@ export function submit(c, l, b, now = Date.now()) {
     solution: !!solution,
     confidence,
     repeat,
-    delayed,
     verified,
   };
+  l.result.evidence = evidenceFor(
+    { ...l.result, key, topic, method: l.method, prompt: q.prompt, at: now }, baseline, c.history,
+  );
+  l.result.delayed = independent && l.result.evidence.retest;
   if (l.result.hintStep) {
     // Don't copy example answers into history; that source may later be reserved.
     l.result.hintsUsed = guidance(c,l,q).slice(0,l.result.hintStep)
       .map(({title,text})=>title==="同类例题" ? {title} : {title,text});
   }
   l.result.attemptId = hash(source.revision, key, now, c.history.length);
-  l.result.diagnosis = diagnose(l,prev);
+  l.result.diagnosis = diagnose(l,prev,isolation(c.files || []));
   c.history.push({
     ...l.result,
     id: c.active,
@@ -283,7 +326,7 @@ export function submit(c, l, b, now = Date.now()) {
     firstAnswers,
     edits,
     editsTruncated,
-    questionVersion: hash(q.prompt, q.fields, q.kind, q.answers, q.steps),
+    questionVersion: questionVersion(q),
     graderVersion: 1,
     title: l.concept,
     prompt: q.prompt,

@@ -1,6 +1,7 @@
+import { checkOutbound } from "./study-privacy.js";
 import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { startMeter, reserve, usage } from "./meter.js";
 const base = "https://api.deepseek.com";
 let choice = { provider: "environment" },
@@ -96,34 +97,120 @@ export function configure(body) {
   epoch = randomUUID();
   return providerStatus();
 }
+// Share only identical in-flight requests under the same configuration.
+// A missing response is not evidence that a paid request never reached the server.
+const pending = new Map();
+export async function providerJSON(url, key, body, meter) {
+  const generation = epoch;
+  const raw = JSON.stringify(body);
+  const id = createHash("sha256")
+    .update(JSON.stringify([generation, url, key]))
+    .update(raw)
+    .digest("hex");
+  const previous = pending.get(id);
+  if (previous) return previous;
+  const request = send(url, key, body, raw, meter, generation);
+  pending.set(id, request);
+  try {
+    return await request;
+  } finally {
+    pending.delete(id);
+  }
+}
+
+async function send(url, key, body, raw, meter, generation) {
+  const web = meter?.model === "search";
+  const service = web
+    ? "联网搜索"
+    : /^http:\/\/(?:127\.0\.0\.1|localhost)[:/]/.test(url)
+      ? "本机模型"
+      : "模型";
+  const settle = meter ? reserve(meter.model, body, meter.cap) : null;
+  const uncertain = meter
+    ? "，计费未确认，今日预留已保留，请先核对用量"
+    : "，请检查服务后重试";
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        "Content-Type": "application/json",
+        ...(key ? { Authorization: "Bearer " + key } : {}),
+      },
+      signal: AbortSignal.timeout(web ? 30000 : 240000),
+      body: raw,
+    });
+  } catch (error) {
+    if (
+      [
+        "ECONNREFUSED",
+        "ENOTFOUND",
+        "EAI_AGAIN",
+        "ENETUNREACH",
+        "UND_ERR_CONNECT_TIMEOUT",
+      ].includes(error?.cause?.code)
+    ) {
+      settle?.(null, true);
+      throw Error(service + "连接失败，请检查网络或服务是否启动后重试。");
+    }
+    throw Error(
+      service +
+        (error?.name === "TimeoutError" ? "请求超时" : "连接中断") +
+        uncertain +
+        "。未自动重发。",
+    );
+  }
+  if (!response.ok) {
+    const status = response.status;
+    if (status >= 400 && status < 500 && status !== 408) {
+      settle?.(null, true);
+      const message = {
+        429: "限流，已保存的进度不受影响，请稍后重试或切换本地。",
+        402: "余额不足，请核对账户或切换本地。",
+        401: "身份验证失败，请在设置中检查密钥。",
+        403: "访问被拒绝，请核对密钥和服务权限。",
+      }[status];
+      throw Error(
+        service + " " + status + "：" + (message || "请求被拒，请检查设置。"),
+      );
+    }
+    throw Error(service + "返回 " + status + uncertain + "。未自动重发。");
+  }
+  let data;
+  try {
+    data = await response.json();
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      settle?.();
+      throw Error(service + "响应无效，未采用结果。");
+    }
+    throw Error(service + "响应中断" + uncertain + "。未自动重发。");
+  }
+  settle?.(data?.usage);
+  if (generation !== epoch)
+    throw Error("模型已切换，旧响应未采用，请刷新后继续。");
+  if (!data || typeof data !== "object")
+    throw Error(service + "响应无效，未采用结果。");
+  return data;
+}
+
 export async function searchWeb(query, detailed = false) {
   if (choice.provider !== "deepseek" || !token())
     throw Error("请先配置并选择 DeepSeek");
   if (typeof query !== "string" || !query.trim() || query.length > 160)
     throw Error("请输入 1–160 字的公开知识点");
-  const settle = reserve("search", {}, choice.cap);
-  const r = await fetch(base + "/v1/tools/search", {
-    method: "POST",
-    redirect: "error",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: "Bearer " + token(),
-    },
-    signal: AbortSignal.timeout(30000),
-    body: JSON.stringify({
+  checkOutbound(query);
+  const data = await providerJSON(
+    base + "/v1/tools/search",
+    token(),
+    {
       type: "text",
       query: query.trim(),
       ...(detailed ? { need_content: true } : {}),
-    }),
-  });
-  settle(null, !r.ok);
-  if (!r.ok) throw Error("联网搜索失败：" + r.status);
-  let data;
-  try {
-    data = await r.json();
-  } catch {
-    throw Error("搜索响应无效");
-  }
+    },
+    { model: "search", cap: choice.cap },
+  );
   if (!Array.isArray(data.results)) throw Error("搜索响应缺少结果");
   return data.results
     .filter(

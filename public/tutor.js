@@ -241,6 +241,24 @@ async function tutorAction(a, id) {
     ?.scrollIntoView();
 }
 
+function readerExercises(section, pending) {
+  if (pending) {
+    const resume = c.syllabus.chapters.flatMap(ch => ch.sections)
+      .flatMap(s => s.rows).find(r => r.practice === "resume");
+    return `<aside>有未完成的练习，请先继续原题。${resume ? btn("继续原题", "train", resume.id) : btn("返回课堂", "learn")}</aside>`;
+  }
+  const rows = section.rows.filter(r => r.practice);
+  const fresh = rows.filter(r => r.practice === "fresh");
+  const topics = fresh.length ? fresh : rows.filter(r => r.practice === "review");
+  const choices = topics.length ? topics : rows;
+  if (!choices.length) return "<p>本节暂无可用的本地练习。请先复述要点和适用条件，再对照原文核对。</p>";
+  const tip = fresh.length ? "先看讲解和例题，或直接独立做一道未见题。" :
+    topics.length ? "本节暂无可用的未见题，可以回看讲解和例题。" :
+    "本节仅提供原文回忆，不计入独立解题验证。";
+  return `<section class="box" id="readerExercises"><h3>本节练习</h3><p>${tip}</p>${choices.map(r =>
+    `<div class="row"><span>#${r.id + 1} · ${h(r.title)}</span>${btn(r.practice === "recall" ? "原文回忆" : "本地讲解与例题", "startTask", r.id, "ghost")}${r.practice === "fresh" ? btn("独立做一道未见题", "readerPractice", r.id) : ""}</div>`
+  ).join("")}</section>`;
+}
 function readerView() {
   const sy = c.syllabus;
   if (!sy?.count)
@@ -248,7 +266,7 @@ function readerView() {
   const sections = sy.chapters.flatMap((ch) =>
     ch.sections.map((s) => ({ ...s, name: ch.name })),
   );
-  const selected = sections.findIndex((s) => s.key === readerKey);
+  const {key, selected} = readingPosition(sections);
   const index = selected >= 0 ? selected : 0;
   const s = sections[index],
     l = s.lesson;
@@ -256,6 +274,7 @@ function readerView() {
   const pending = chapter.sections.filter((part) => !part.lesson);
   const groups = sy.clusters.filter((g) => g.ids.length > 1);
   return (
+    (key && selected < 0 ? `<aside class="warn">上次阅读的小节已变化，已显示第一节。请从课程目录重新定位。${btn("从第一节重新开始", "readPart", 0, "ghost")}</aside>` : "") +
     todayPanel(sections) +
     knowledgePanel() +
     compactOverview() +
@@ -286,13 +305,34 @@ function readerView() {
  ${l ? `<small>AI 串讲 · ${l.deep ? "分块精读版" : "基于每段前 350 字"}，请对照下方资料</small><h2>${h(l.goal)}</h2><p>${h(l.basics)}</p><h3>从原理到步骤</h3><p>${h(l.steps)}</p><h3>跟做示例</h3><p>${h(l.example)}</p><aside class="tip">${h(l.pitfall)}</aside>` : "<h3>本节原文导学</h3>"}
  ${s.rows.map((r) => `<h3>${["概念", "理解", "示例", "练习"][r.rank]} · ${h(r.title)}</h3><p>${h(r.excerpt)}</p>${ref(c.pages[r.id])}${btn("追问与自测", "tutor", r.id, "link")}`).join("")}
  <h3>合上资料，试着回答</h3><p>${h(l?.recall || "用自己的话解释「" + s.rows[0].title + "」，再举一个能用它解决的问题。")}</p>
+ ${readerExercises(s, sy.pendingPractice)}
  <div class="row">${index ? btn("上一节", "readPart", index - 1, "ghost") : ""}${index + 1 < sections.length ? btn("下一节", "readPart", index + 1) : btn("查看盲区", "radar")}</div></article>
  ${transferPanel()}<section class="box"><h2>全课题型地图</h2><p>按任务线索和关键词归组 · ${groups.length} 组重复考法，${sy.clusters.length - groups.length} 条单独线索。计数为材料段数，不是考试概率。</p>
  ${sy.clusters.map((g) => `<details><summary>${h(g.name)} · ${g.ids.length} 段</summary><p>${h(g.tip)}</p>${list.ai && g.ids.length > 1 ? btn("归纳代表题解法", "groupMethods", sy.clusters.indexOf(g)) : ""}${g.ids.map((id) => btn("第 " + (id + 1) + " 段", "tutor", id, "link")).join("")}</details>`).join("")}
  </section>`
   );
 }
-let readerKey;
+// Only store the content-version key, never course text or a positional index.
+const readingPositions = new Map();
+function readingPosition(sections) {
+  let key = readingPositions.get(c.id);
+  if (!key) {
+    try { key = localStorage.getItem("reader:" + c.id); } catch {}
+  }
+  return {key, selected: sections.findIndex(s => s.key === key)};
+}
+function rememberSection(key) {
+  readingPositions.set(c.id, key);
+  try { localStorage.setItem("reader:" + c.id, key); } catch {
+    $("#notice").textContent = "浏览器不允许保存阅读位置，本次仅在当前页面保留。";
+    $("#notice").hidden = false;
+  }
+}
+function resumeReading() {
+  if (!c.syllabus?.count) return "";
+  const {selected} = readingPosition(c.syllabus.chapters.flatMap(ch => ch.sections));
+  return selected > 0 ? btn(`继续阅读第 ${selected + 1} 节`, "readPart", selected) : "";
+}
 async function readerAction(a, id) {
   const sy = c.syllabus;
   if (a === "groupMethods") {
@@ -311,7 +351,8 @@ async function readerAction(a, id) {
   }
   if (!sy?.count) return show("reader");
   const part = sy.chapters.flatMap((ch) => ch.sections)[id];
-  readerKey = part.key;
+  if (!part) throw Error("目录已变化，请重新选择小节");
+  rememberSection(part.key);
   if (a === "readPart") return show("reader");
   const chapter = sy.chapters.find((ch) => ch.sections.includes(part));
   const deep = a === "deepBook";
@@ -341,7 +382,7 @@ async function readerAction(a, id) {
   )
     return;
   for (const [i, s] of jobs.entries()) {
-    readerKey = s.key;
+    rememberSection(s.key);
     $("#busy").textContent =
       "编写教材 " + (i + 1) + " / " + jobs.length + " · 已完成部分自动保存";
     try {

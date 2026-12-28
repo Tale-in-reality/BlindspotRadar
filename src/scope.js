@@ -151,7 +151,7 @@ export function editChapterRange(f, {op,index,end,value}) {
   (f.chapterRanges ??= []).push({index,end,ch});
 }
 
-export function chapters(files, input) {
+export function chapters(files, input, excludedRows = new Map()) {
   let { inc, exc, terms, sections, excludedSections } = rules(input),
     list = [];
   for (const f of files) {
@@ -236,6 +236,7 @@ export function chapters(files, input) {
           if (
             prev &&
             prev.file === f.id &&
+            excludedRows.get(f.id)?.has(prev.loc) === excludedRows.get(f.id)?.has(loc) &&
             prev.ch === ch &&
             prev.section === sectionId &&
             prev.reason === reason &&

@@ -19,6 +19,18 @@ header > .row {
   max-width: 1110px;
   margin: auto;
 }
+#snapshots {
+  border: 0;
+  border-radius: 16px;
+  width: min(540px,92vw);
+  max-height: 85vh;
+  padding: 22px;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+#snapshots::backdrop {background: rgb(14 36 44 / 45%);}
+#snapshots article {padding: 12px 0; border-top: 1px solid #cddbd5;}
+#snapshots button:disabled {opacity: .55;}
 header strong {
   font-size: 22px;
   display: flex;
@@ -355,4 +367,57 @@ nav button {
   h2 {
     font-size: 22px;
   }
+}
+
+.exam-basis, .topic-comparison, #pastSources, #teacherPanel { overflow-wrap: anywhere; }
+.teacher-row {
+  margin: 1rem 0; padding: 1rem; min-width: 0; border: 1px solid #c6dcd8;
+  border-radius: 12px; display: grid; gap: .6rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+}
+.teacher-row > input { grid-column: 1 / -1; }
+.teacher-row label, .teacher-row select, .teacher-row input, #teacherNotes { min-width: 0; width: 100%; }
+.teacher-row button { justify-self: start; }
+
+#devBadge {
+  font-size: 12px;
+  color: #185843;
+  background: #e8f5cd;
+  padding: 3px 10px;
+  border-radius: 20px;
+  white-space: nowrap;
+}
+.welcome-actions { margin: 22px 0 12px; }
+.welcome-actions a {
+  background: #d2fa91;
+  color: #173e33;
+  text-decoration: none;
+  font-size: 15px;
+  font-weight: 600;
+  border-radius: 10px;
+  padding: 12px 16px;
+}
+.welcome-note { font-size: 14px; }
+#drop:focus-within { outline: 3px solid #80bf8e; }
+#upload, #schedule { scroll-margin-top: 18px; }
+.scope-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  padding: 14px 18px;
+  margin-bottom: 12px;
+  background: #edf5eb;
+  border-radius: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#selectionTotal { color: #116145; }
+#confirm button:disabled { opacity: .55; cursor: not-allowed; }
+@media (max-width: 480px) {
+  header { padding: 12px; }
+  header strong { gap: 7px; flex-wrap: wrap; }
+  header .tools { gap: 6px; }
+  .welcome-actions > *, #confirm .sticky button { width: 100%; text-align: center; }
+  #confirm .sticky { gap: 5px; }
+  #upload .cols { grid-template-columns: minmax(0, 1fr); }
+  .scope-summary { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); padding: 10px; gap: 8px; font-size: 14px; }
 }

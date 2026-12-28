@@ -1,5 +1,8 @@
+import { units, chooseUnit, unitLesson } from "./units.js";
 // Every scored exercise below is constructed together with its solution.
 export const methods = {
+  ...Object.fromEntries(Object.entries(units).map(([key,u]) =>
+    [key,[u.title,'应用',key==='lrStep'?25:20,u.steps[0]]])),
   cacheRole: [
     "Cache 作用与局部性",
     "理解",
@@ -87,6 +90,10 @@ export const methods = {
 export function detect(text) {
   const t = text.normalize("NFKC");
   if (unsupported(t)) return null;
+  const skill = chooseUnit(t);
+  if (skill) return skill;
+  // A parser stack is not a prompt to drill generic push/pop operations.
+  if (/(?:^|[^a-z])(?:LA|S)?LR\s*(?:\(\s*[01k]\s*\))?\s*分析/i.test(t)) return null;
   if (/(?:spooling|假脱机)/i.test(t) && /打印/.test(t) &&
       !/抢占|优先级|多台|不考|不涉及|除外/.test(t)) return "spool";
   if (/cache|高速缓[冲存]/i.test(t)) {
@@ -379,6 +386,7 @@ function problem(key, i) {
       };
 }
 export function lessonFor(key) {
+  if (Object.hasOwn(units,key)) return unitLesson(key);
   const [concept, , , hint] = methods[key];
   const teaching = {
     cacheRole: [

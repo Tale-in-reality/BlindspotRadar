@@ -3,6 +3,7 @@ import { syllabus } from "./reader.js";
 import { roleOf } from "./topics.js";
 
 // Canonicalize definitions and bilingual headings without flattening case-sensitive formulae.
+import { emphasized } from "./topics.js";
 function heading(row) {
   const name = row.title
     .normalize("NFKC")
@@ -96,7 +97,7 @@ export function concepts(c, sy) {
         unit.roles.add(role);
         if (role === "试卷") unit.papers.add(f.paperId || f.bundle || f.id);
         if (role === "作业") unit.work.add(f.bundle || f.id);
-        unit.marked ||= /必考|考点|重点|必须掌握/.test(p.text);
+        unit.marked ||= emphasized(p.text);
         const intro =
           role !== "作业" &&
           role !== "试卷" &&
@@ -136,10 +137,10 @@ export function concepts(c, sy) {
   });
 }
 
-export function focusTopics(c, topics) {
+export function focusTopics(c, topics, omitted = new Set()) {
   const sy = syllabus(c, isolation(c.files));
   if (!sy) return [];
-  const units = concepts(c, sy);
+  const units = concepts(c, sy).filter(u => !u.ids.some(id => omitted.has(id)));
   const map = new Map(units.flatMap((u) => u.ids.map((id) => [id, u])));
   const required = new Set(topics.flatMap((t) => t.needed || []));
   const buckets = new Map();
@@ -147,7 +148,7 @@ export function focusTopics(c, topics) {
     const u = map.get(t.page) || t.refs.map((r) => map.get(r.id)).find(Boolean);
     // Never replace a dependency, an explicit user choice or a review with another page.
     const fixed =
-      t.method ||
+      t.teacher || t.method ||
       t.manual ||
       t.missing ||
       t.needed?.length ||

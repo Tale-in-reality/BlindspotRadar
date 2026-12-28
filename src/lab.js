@@ -1,3 +1,8 @@
+import { exclusions } from './teacher.js';
+import { practiceGaps } from "./outcomes.js";
+import { assembleSimulation, simulationVersion } from "./simulation.js";
+import { applyHoldout } from "./holdout.js";
+import { matchesRepair, archiveExam, pendingRepairs, recordRepair, paperMarks, reopen, reviewItem } from "./exam-report.js";
 import { grade } from "./learn.js";
 import { anchorText, gap } from "./tutor.js";
 import { source } from "./reader.js";
@@ -5,58 +10,11 @@ import { isolation } from "./papers.js";
 import { roleOf, revision } from "./topics.js";
 import { pendingReview } from "./scope.js";
 import { studyCopy } from "./homework.js";
-import { availableLesson, hash, matches, questionKey } from "./questions.js";
-import { unseenKeys } from "./training.js";
-import { verifiedTask, evaluate } from "./verify-task.js";
+import { availableLesson, hash, matches } from "./questions.js";
+import { pool, repairTargets } from "./lab-pool.js";
+import { evaluate } from "./verify-task.js";
 import { assess } from "./teachback.js";
 
-function pool(c, p, blocked) {
-  const text = source(c, p, blocked);
-  if (!text || matches(p.text).length) return [];
-  const lesson = availableLesson(c, p),
-    out = [];
-  if (lesson?.method && lesson.method !== "recall") {
-    const fresh = unseenKeys(c, lesson);
-    for (const q of lesson.questions) {
-      const key = questionKey(q);
-      if (fresh.has(key) && !q.unverified && !blocked(JSON.stringify(q)))
-        out.push({ ...q, key, page: p.id, skill: lesson.method });
-    }
-  }
-  const old = [...(c.tutorials?.[revision(p)]?.exercises || [])];
-  const direct = verifiedTask(text)?.kind === "production";
-  for (let n = 0; n < 10; n++) {
-    const rule =
-      verifiedTask(text, old) ||
-      (direct &&
-        verifiedTask(
-          "消除直接左递归\nA→A" + String.fromCharCode(97 + n) + "|Abc|d",
-          old,
-        ));
-    if (!rule) break;
-    old.push(rule);
-    if (
-      !(c.seen || []).includes(rule.key) &&
-      !matches(rule.question).length &&
-      !blocked(JSON.stringify(rule))
-    )
-      out.push({
-        key: rule.key,
-        page: p.id,
-        skill: rule.kind,
-        rule,
-        prompt: rule.question,
-        fields: [
-          rule.kind === "production"
-            ? "辅助符号的全部右部"
-            : "整数、分数或有限小数",
-        ],
-        answers: [rule.answer],
-        steps: [rule.explanation],
-      });
-  }
-  return out;
-}
 function take(c, items) {
   c.seen = [...new Set([...(c.seen || []), ...items.map((x) => x.key)])];
   return items;
@@ -72,7 +30,7 @@ export function mockPapers(c) {
         f.results.length &&
         f.results.every((r) => !pendingReview(r)),
     )
-    .map((f) => ({ id: f.id, name: f.name }));
+    .map((f) => ({ id: f.id, name: f.name, review: !!(f.exposed || f.blindUnsafe || c.examPapers?.includes(f.id)) }));
 }
 function held(c, id) {
   if (!mockPapers(c).some((f) => f.id === id))
@@ -98,14 +56,18 @@ function held(c, id) {
     sections.some((s) => s.length < 6 || s.length > 16000)
   )
     throw Error("试卷题面不完整或过长，请核对分段");
-  return sections.map((prompt) => ({
+  const marks = paperMarks(raw, sections);
+  return sections.map((prompt, i) => ({
+    max: marks[i],
     prompt,
     fields: ["本大题作答（请注明小题号）"],
     manual: true,
     key: hash(prompt),
   }));
 }
-function choose(c, count, blocked) {
+function choose(c, count, blocked, weak, now) {
+  const holes = weak ? [...pendingRepairs(c, blocked), ...practiceGaps(c, now, blocked)] : [];
+  if (weak && !holes.length) throw Error("暂无待验证的漏洞，请先完成模考或练习");
   const rows = [],
     keys = new Set(),
     skills = new Set();
@@ -115,12 +77,20 @@ function choose(c, count, blocked) {
       ...c.pages.map((p) => p.id),
     ]),
   ];
+  const omitted = exclusions(c);
   for (const id of ordered) {
+    if (omitted.pages.has(id)) continue;
+    const targets = holes.filter(h => h.page === id);
+    if (weak && !targets.length) continue;
     const items = pool(c, c.pages[id], blocked);
     for (const q of items) {
+      if (omitted.skills.has(q.skill)) continue;
+      const target = weak && targets.find(h => matchesRepair(q, h) && (!h.fields ||
+        (q.fields.length === h.fields.length && h.fields.every((f,i) => f === q.fields[i]))));
+      if (weak && !target) continue;
       if (keys.has(q.key)) continue;
       keys.add(q.key);
-      rows.push(q);
+      rows.push(weak ? { ...q, weakReason: target.reason || "模考失分" } : q);
       skills.add(q.skill);
     }
     if (skills.size >= count) break;
@@ -188,6 +158,7 @@ export function labView(c, now = Date.now()) {
   const result = l.phase === "report";
   const exam = l.phase === "exam";
   const lab = {
+    mode: l.mode,
     target: l.target,
     challenge: l.challenge,
     phase: l.phase,
@@ -209,7 +180,8 @@ export function labView(c, now = Date.now()) {
       canSolve: pool(c, c.pages[l.page], isolation(c.files)).length > 0,
     });
   if (exam || l.phase === "solve")
-    lab.items = l.items.map(({ prompt, fields, manual }) => ({
+    lab.items = l.items.map(({ prompt, fields, manual, max, section, number, type, level }) => ({
+      ...(l.mode === "simulation" ? { max, section, number, type, level } : {}),
       prompt,
       fields,
       manual,
@@ -218,10 +190,12 @@ export function labView(c, now = Date.now()) {
     Object.assign(lab, {
       items: l.items,
       results: l.results,
+      points: l.points, gap: l.gap, archived: !!l.id,
       mode: l.mode,
       review: l.review,
       elapsed: l.ended - l.started,
     });
+  if (result && l.mode === "paper" && l.id) lab.targets = repairTargets(c);
   return { id: c.id, name: c.name, version: c.version, lab };
 }
 function finish(c, now) {
@@ -230,30 +204,22 @@ function finish(c, now) {
   l.phase = "report";
   l.ended = Math.min(now, l.until || now);
   l.expired = !!l.until && now >= l.until;
-  if (l.mode === "mock" || l.mode === "paper") {
-    const auto = l.results.filter((x) => x.ok !== null);
-    c.mockLog = [
-      {
-        at: l.ended,
-        total: l.items.length,
-        auto: auto.length,
-        passed: auto.filter((x) => x.ok).length,
-        blank: l.results.filter((x) => x.blank).length,
-        expired: l.expired,
-        losses: [
-          ...new Set(l.results.flatMap((r) => r.errors.map((e) => e.name))),
-        ].slice(0, 10),
-      },
-      ...(c.mockLog || []).slice(0, 9),
-    ];
-  }
+  if (l.mode === "paper") applyHoldout(c);
+  if (l.until) archiveExam(c);
+  else if (l.origin) recordRepair(c);
 }
 export async function runLab(c, b, now = Date.now()) {
   const l = c.lab;
   if (!l) {
     if (c.lessons[c.active]?.stage === "practice")
       throw Error("请先完成当前练习");
+    if (b.op === "report") return reopen(c,b.index);
     const blocked = isolation(c.files);
+    if (b.op === "repair") {
+      const hole = pendingRepairs(c, blocked).find(x => x.page === b.page && (!b.id || x.id === b.id && x.index === b.index));
+      if (!hole) throw Error("补习任务已变化，请刷新计划");
+      return startRepair(c, hole, now);
+    }
     if (b.op === "begin") {
       const p = Number.isInteger(b.id) && c.pages[b.id],
         text = source(c, p, blocked);
@@ -282,24 +248,29 @@ export async function runLab(c, b, now = Date.now()) {
       return;
     }
     if (b.op === "exam") {
+      const simulation = Object.hasOwn(b, "simulation");
+      const flags = ["simulation", "weak", "paper"].filter(k => Object.hasOwn(b,k));
+      if (flags.length > 1 || flags.some(k => k === "weak" ? typeof b[k] !== "boolean" :
+          typeof b[k] !== "string" || !b[k].trim())) throw Error("卷种或卷源无效，请只选择一种");
       if (
         !Number.isInteger(b.minutes) ||
         b.minutes < 1 ||
         b.minutes > 180 ||
-        !Number.isInteger(b.count) ||
-        b.count < 1 ||
-        b.count > 10
+        (!simulation && (!Number.isInteger(b.count) || b.count < 1 || b.count > 10))
       )
         throw Error("限时 1–180 分钟，题量 1–10");
-      const items = b.paper ? held(c, b.paper) : choose(c, b.count, blocked);
+      const items = simulation ? assembleSimulation(c, b.simulation) : b.paper ? held(c, b.paper) : choose(c, b.count, blocked, b.weak === true, now);
       if (!items.length)
-        throw Error("没有未见且可验算的题，请补充资料或预留真题");
+        throw Error(b.weak ? "这些漏洞暂无匹配的未见题，请补充同类题源。" : "没有未见且可验算的题，请补充资料或预留真题");
       const seen =
-        !!c.files.find((f) => f.id === b.paper)?.exposed ||
+        !!mockPapers(c).find((f) => f.id === b.paper)?.review ||
         items.some((q) => c.seen?.includes(q.key));
+      if (b.paper && !c.examPapers?.includes(b.paper)) (c.examPapers ??= []).push(b.paper);
       c.lab = {
+        paper: b.paper,
         phase: "exam",
-        mode: b.paper ? "paper" : "mock",
+        ...(simulation ? { simulation: b.simulation, simulationVersion } : {}),
+        mode: simulation ? "simulation" : b.paper ? "paper" : b.weak === true ? "weak" : "mock",
         review: seen,
         items: take(c, items),
         draft: items.map((q) => q.fields.map(() => "")),
@@ -362,20 +333,8 @@ export async function runLab(c, b, now = Date.now()) {
     l.challenge = l.feedback.probe;
     return;
   }
-  if (l.phase === "report" && l.mode === "paper" && b.op === "mark") {
-    if (
-      !Number.isInteger(b.index) ||
-      !l.results[b.index] ||
-      typeof b.value !== "string" ||
-      !b.value.trim() ||
-      b.value.length > 300
-    )
-      throw Error("请注明要复核的条件、步骤或遗漏，最多300字");
-    l.results[b.index].note = b.value.trim();
-    const log = c.mockLog[0];
-    log.notes = l.results.filter((r) => r.note).length;
-    return;
-  }
+  if (l.phase === "report" && ["paper", "simulation"].includes(l.mode) && ["grade","undoGrade","mark"].includes(b.op))
+    return reviewItem(c,b);
   if (
     (l.phase === "feedback" || (l.phase === "report" && l.mode !== "paper")) &&
     b.op === "solve"
@@ -390,8 +349,28 @@ export async function runLab(c, b, now = Date.now()) {
     const prev = l.items?.[index],
       page = prev?.page ?? l.page;
     const oldError = l.results?.[index]?.errors[0];
+    const ref = l.origin || (l.id && { id: l.id, index });
+    const hole = ref && pendingRepairs(c).find(x => x.id === ref.id && x.index === ref.index);
+    if (hole) return startRepair(c, hole, now);
+    return startSolve(c, page, prev, oldError, now);
+  }
+  if (
+    ["solve", "exam"].includes(l.phase) &&
+    ["save", "submit"].includes(b.op)
+  ) {
+    l.draft = validDraft(l.items, b.answers);
+    if (b.op === "submit") finish(c, now);
+    return;
+  }
+  throw Error("步骤已变化，请刷新");
+}
+
+function startRepair(c, hole, now) {
+  startSolve(c, hole.page, hole, hole.full || hole.whole ? null : { name: hole.field }, now, hole);
+}
+function startSolve(c, page, prev, oldError, now, origin) {
     const candidates = pool(c, c.pages[page], isolation(c.files)).filter(
-      (q) => !prev || q.skill === prev.skill,
+      (q) => (!prev || q.skill === prev.skill) && (!origin || matchesRepair(q, origin)),
     );
     let q =
       candidates.find((x) => oldError && x.fields.includes(oldError.name)) ||
@@ -400,7 +379,7 @@ export async function runLab(c, b, now = Date.now()) {
       throw Error(
         "此处暂无可验算的新题。复述不代表掌握，请补充题目或切换资料。",
       );
-    let target;
+    let target = origin?.whole ? "复核未定位具体错步，请独立完成整道新题。" : origin?.full ? "错步已通过，请独立完成整道新题。" : undefined;
     if (oldError) {
       const at = q.fields.indexOf(oldError.name);
       if (at >= 0 && q.fields.length > 1) {
@@ -419,6 +398,7 @@ export async function runLab(c, b, now = Date.now()) {
     }
     c.lab = {
       phase: "solve",
+      origin,
       target,
       mode: "lesson",
       page,
@@ -428,13 +408,3 @@ export async function runLab(c, b, now = Date.now()) {
     };
     return;
   }
-  if (
-    ["solve", "exam"].includes(l.phase) &&
-    ["save", "submit"].includes(b.op)
-  ) {
-    l.draft = validDraft(l.items, b.answers);
-    if (b.op === "submit") finish(c, now);
-    return;
-  }
-  throw Error("步骤已变化，请刷新");
-}

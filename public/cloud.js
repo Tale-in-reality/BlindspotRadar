@@ -35,7 +35,7 @@ function settings() {
     "max-width:min(92vw,490px);border:0;border-radius:16px;padding:24px;color:inherit";
   d.innerHTML = `<h2>教学模型</h2>
  <p>当前：${h(p.model || "未配置")} · ${p.hasKey ? "DeepSeek 密钥已就绪" : "未配置 DeepSeek 密钥"}</p>
- <label>服务<select id="provider"><option value="deepseek">DeepSeek 云端</option><option value="ollama">本机 Ollama</option><option value="environment">启动配置（.env）</option><option value="off">关闭教学模型</option></select></label>
+ <label>服务<select id="provider"><option value="deepseek">DeepSeek 云端</option><option value="ollama">本机 Ollama</option><option value="environment">${list.development ? "开发版默认（不启用模型）" : "启动配置（.env）"}</option><option value="off">关闭教学模型</option></select></label>
  <div id="cloudOpts"><label>每日云端估算上限（元，北京时间）<input id="dailyCap" type="number" min="0" max="1000" step="0.01" value="${p.cap ?? 3}"></label><label><input type="checkbox" id="autoRoute" ${p.auto ? "checked" : ""}>自动分配：解法归纳用 Pro，其他用 Flash（覆盖下方选择）</label><label>模型<select id="cloudModel"><option>deepseek-flash</option><option>deepseek-v4-pro</option></select></label>
  <label>API Key<input type="password" autocomplete="off" maxlength="210" id="secret" placeholder="${p.hasKey ? "留空沿用当前密钥" : "sk-…"}"></label>
  <small>输入的密钥仅保留在本机服务内存，重启失效。云端生成会发送所选正文，搜索只发送确认的查询词，可能产生费用。</small></div>
@@ -232,7 +232,7 @@ async function cloudAction(a) {
       !confirm(
         "仅将下列公开查询词发往 DeepSeek；联网上的摘要和页面日期可能有误。" +
           (a === "webTutor"
-            ? "读取候选网页片段后可额外调用一次模型对照两个来源。"
+            ? "最多再调用两次模型：先根据两个网页片段拟写讲解，再用候选正文逐站核对结论。"
             : "") +
           "可能产生费用。\n" +
           query,
@@ -245,8 +245,8 @@ async function cloudAction(a) {
       teach: a === "webTutor",
     });
     out.innerHTML = `<p>检索日 ${h(r.checked)} · ${r.strict ? "近90天，排除无日期结果" : "基础知识允许旧资料，未知日期需核实"} · 日期由搜索服务提供，非真实性认证。</p>
-    ${r.lesson ? `<article><h3>外部补讲 · 双站引文已定位，结论仍需核对</h3><p>${h(r.lesson.text)}</p><p>${h(r.lesson.boundary)}</p>${r.lesson.quotes.map((x) => `<blockquote>${h(x.site)} · ${h(x.text)}</blockquote>`).join("")}</article>` : h(r.note)}
-    ${r.hits.map((x) => `<article><a href="${h(x.url)}" target="_blank" rel="noopener noreferrer">${h(x.title)}</a><small>${h(x.site)} · ${h(x.date || "日期未知")} · ${x.hasText ? "有网页片段" : "仅摘要"}</small><p>${h(x.summary)}</p></article>`).join("") || "无符合日期和来源条件的结果，不使用过期内容替代。"}`;
+    ${r.lesson ? `<article><h3>外部补讲 · 引文已定位，同一模型已复查</h3><p>${h(r.lesson.text)}</p><p>${h(r.lesson.boundary)}</p><small>依据候选网页片段，仍可能同源或有误；与课程资料冲突时以老师要求为准。不用于评分。</small>${r.lesson.quotes.map((x) => `<blockquote>${h(x.site)} · ${h(x.text)}</blockquote>`).join("")}</article>` : r.note ? `<p role="status">${h(r.note)}</p>` : ""}
+    ${r.hits.map((x) => `<article><a href="${h(x.url)}" target="_blank" rel="noopener noreferrer">${h(x.title)}</a><small>${h(x.site)} · ${h(x.date || "日期未知")} · ${x.hasText ? "有网页片段" : "仅摘要"}${x.warning ? " · " + h(x.warning) : ""}</small><p>${h(x.summary)}</p></article>`).join("") || "无符合日期和来源条件的结果，不使用过期内容替代。"}`;
   } else {
     const explain = a === "courseExplain" || a === "webTutor";
     if (

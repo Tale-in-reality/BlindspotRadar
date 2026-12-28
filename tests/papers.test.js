@@ -128,3 +128,31 @@ test("无试卷时不虚构分值或频次，未勾选的段落不进试题清�
   assert.equal(analyze(c)[0].totalPapers, 0);
   assert.deepEqual(paperEvidence(c), []);
 });
+
+test('计分题头、术语密排与跨页分问按原题对账，卷首和总分不当成题目',()=>{
+  const rows=[{id:1,loc:'甲',text:`课堂考试试卷
+满分 15 分
+一、解释下列术语（每条 2.5 分，共 5 分）
+1、A A  2、B B
+二、计算题（每小题 10 分，共 10 分）
+1. 根据下列条件回答
+（1）第一问`},{id:2,loc:'乙',text:`接上一页
+（2）第二问`}];
+  const q=parseItems(rows);
+  assert.deepEqual(q.map(x=>[x.section,x.number,x.points,x.type]),[['一','1',2.5,'名词解释'],['一','2',2.5,'名词解释'],['二','1',10,'计算题']]);
+  assert.equal(q[0].stem,'A A');assert.equal(q[1].stem,'B B');
+  assert.deepEqual(q[2].refs.map(r=>r.loc),['甲','乙']);
+  assert.deepEqual(q[2].children.map(x=>x.stem),['第一问\n接上一页','第二问']);
+  assert.deepEqual(q[2].children.map(x=>x.points),[null,null]);
+});
+test('均分与明示分、题数或内容冲突时不推断分值；计算题内的枚举不拆题',()=>{
+  const valid=`一、计算题（每题 3 分，共 6 分）
+1、给定 1、2、3，求和。
+2、另一问`;
+  const parse=text=>parseItems([{id:0,text}]);
+  assert.deepEqual(parse(valid).map(q=>q.points),[3,3]);
+  for(const bad of [valid.replace('另一问','（2分）另一问'),valid.replace('共 6','共 5'),valid.replace('2、另一问','3、另一问'),valid.replace('另一问','')]){
+    const items=parse(bad);assert.equal(items.length,2);assert(items.every(x=>x.points===null));
+  }
+  assert.deepEqual(parse('试卷下载链接 https://example.invalid/private'),[]);
+});

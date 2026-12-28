@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { local, template } from "./learn.js";
+import { local, recallLesson, template } from "./learn.js";
 import { methods } from "./methods.js";
 
 export const hash = (...parts) =>
@@ -59,4 +59,21 @@ export function availableLesson(c, p) {
   lesson.questions = lesson.questions.filter(allowed);
   if (!allowed(lesson.example)) lesson.example = lesson.questions.shift();
   return lesson.questions.length ? lesson : null;
+}
+
+// Only the classroom and reader may fall back to a source-text exercise.
+// Keep this out of planning, scoring and mock exam inventories.
+export function teachingLesson(c, p, blocked) {
+  if (p.unverified) return null;
+  let lesson = availableLesson(c, p);
+  if (!lesson && c?.reserved?.length) lesson = recallLesson(p);
+  if (!lesson) return null;
+  if (lesson.method === "recall") {
+    if (blocked(p.text) || matches(p.text).length) return null;
+    const safe = [lesson.example, ...lesson.questions].filter(q =>
+      !c?.reserved?.includes(questionKey(q)) && !blocked(JSON.stringify(q)));
+    if (safe.length < 2) return null;
+    [lesson.example, ...lesson.questions] = safe;
+  }
+  return blocked(JSON.stringify(lesson)) ? null : lesson;
 }

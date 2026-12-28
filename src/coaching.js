@@ -1,8 +1,12 @@
+import { isolation } from "./papers.js";
+import { units } from "./units.js";
 import { methods } from "./methods.js";
 import { questionKey } from "./questions.js";
 
 // These cards describe the task, never a particular question's solution.
 export const coaching = {
+  ...Object.fromEntries(Object.entries(units).map(([key,{plain,inputs,terms,use,steps,check}]) =>
+    [key,{plain,inputs,terms,use,steps,check}])) ,
   spool: {
     plain:"大家可以同时提交，打印机仍一次只印一个作业。",
     inputs:"区分正在打印的剩余页数、前方等待的页数、自己和后来者。",
@@ -57,7 +61,22 @@ export const coaching = {
   },
 };
 
-export function guidance(c, lesson, q) {
+// Preserve step positions: guided feedback and remediation address a specific step.
+export function foundation(method, blocked) {
+  const card = coaching[method];
+  if (!card || !blocked(JSON.stringify(card))) return card;
+  const safe = value => blocked(value) ? "本项暂不可用，请对照本节原文。" : value;
+  const filtered = Object.fromEntries(Object.entries(card).map(([k,v]) =>
+    [k, Array.isArray(v) ? v.map(safe) : safe(v)]));
+  if (!blocked(JSON.stringify(filtered))) return filtered;
+}
+
+export function guidance(c, lesson, q, blocked = isolation(c.files || [])) {
+  const hints = candidateHints(c,lesson,q).filter(h => !blocked(JSON.stringify(h)));
+  return hints.length && !blocked(JSON.stringify(hints)) ? hints :
+    [{title:"提示",text:"本题暂无可用提示，请核对已知条件。"}];
+}
+function candidateHints(c, lesson, q) {
   const card = coaching[lesson.method];
   if (!card)
     return [

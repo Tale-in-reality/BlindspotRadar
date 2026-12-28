@@ -1,5 +1,5 @@
-import { reserve } from "./meter.js";
-import { connection } from "./provider.js";
+import { checkOutbound } from "./study-privacy.js";
+import { connection, providerJSON } from "./provider.js";
 import { local } from "./learn.js";
 const string = { type: "string" };
 const object = (properties) => ({
@@ -32,6 +32,7 @@ export async function ask(
   limit = 1800,
   complex = false,
 ) {
+  checkOutbound(content);
   const { url, model: chosen, key, cloud, auto, cap } = connection();
   const model =
     cloud && auto ? (complex ? "deepseek-v4-pro" : "deepseek-flash") : chosen;
@@ -65,35 +66,18 @@ export async function ask(
       response_format: { type: "json_object" },
     });
   else body.temperature = 0.15;
-  const settle = cloud ? reserve(model, body, cap) : null;
-  const response = await fetch(url, {
-    method: "POST",
-    redirect: "error",
-    signal: AbortSignal.timeout(240000),
-    headers: {
-      "Content-Type": "application/json",
-      ...(key ? { Authorization: "Bearer " + key } : {}),
-    },
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) {
-    settle?.(null, true);
-    throw Error(
-      response.status === 429
-        ? "模型限流，进度已保留，请稍后重试"
-        : "AI 服务返回 " + response.status,
-    );
-  }
-  let data;
-  try {
-    data = await response.json();
-  } catch {
-    throw Error("模型服务响应无效");
-  }
-  settle?.(data?.usage);
+  const data = await providerJSON(
+    url,
+    key,
+    body,
+    cloud ? { model, cap } : null,
+  );
   if (data.choices?.[0]?.finish_reason === "length")
     throw Error("模型输出超过上限，请缩短材料再试");
-  const raw = native ? data.message.content : data.choices[0].message.content;
+  const raw = native
+    ? data.message?.content
+    : data.choices?.[0]?.message?.content;
+  if (typeof raw !== "string") throw Error("模型服务响应无效，未采用结果。");
   try {
     return JSON.parse(
       raw.replace(/^\s*\x60{3}(?:json)?/, "").replace(/\x60{3}\s*$/, ""),

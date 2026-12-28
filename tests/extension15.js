@@ -413,6 +413,23 @@ try {
       "学习通-编译原理作业3.bspot-图2.png",
     ],
   );
+  const catalogA = await getJson(BASE + "/api/course?view=library&id=" + encodeURIComponent(courseA.id));
+  const pending = catalogA.files.filter(f => imagesA.some(image => image.id === f.id))
+    .flatMap(f => f.pendingOCR.map(r => ({ f, r })));
+  assert.equal(pending.length, 2, "两张图片均须进入校对队列");
+  assert.equal(await lib.locator("#ocrPages button").count(), pending.length);
+  if (pending.length) {
+    await lib.click("#ocrQueue summary");
+    for (const { f, r } of pending) {
+      await lib.click(`#ocrPages [data-file="${f.id}"][data-part="${r.i}"]`);
+      await lib.waitForSelector(`#catalog .active[data-file="${f.id}"]`);
+      await lib.locator("#reader").getByText(f.name, {exact:false}).first().waitFor();
+    }
+    await lib.fill("#filter", "无匹配的合成文件名");
+    assert.equal(await lib.locator("#catalog button, #ocrPages button").count(), 0);
+    await lib.fill("#filter", "");
+  }
+  console.log("PASS 文件与校对队列分列，校对跳转页数", pending.length);
   const pagesA = bspotPages(cA, bspotA.id);
   assert.equal(pagesA.length, 2);
   assert.match(pagesA[0], /已知文法/);

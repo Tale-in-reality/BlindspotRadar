@@ -1,4 +1,5 @@
 import { linkTopics } from "./dependencies.js";
+import { reviewHistory } from "./outcomes.js";
 import { detect, methods } from "./methods.js";
 import { availableLesson, hash } from "./questions.js";
 export { hash, questionKey } from "./questions.js";
@@ -113,6 +114,9 @@ export function overrideRank(c, t, rank) {
     version: priorityRules(c).version,
   });
 }
+export function emphasized(text) {
+  return /必考|重点|考点|核心|必须掌握/.test(text.replace(/(?:非|并?不|无|未)(?:是|属于|作为|列为|算|要求)?(?:本次|本学期|考试|复习|教学|的|必考)*?(?:重点|考点|核心|必须掌握|必考)/g, ''));
+}
 export function analyze(c, now = Date.now()) {
   const rules = priorityRules(c);
   const files = new Map(
@@ -143,11 +147,13 @@ export function analyze(c, now = Date.now()) {
         abilities: new Set(),
         emphasis: false,
         history: [],
+        independent: 0,
+        passed: 0,
         minutes: 12,
       });
     const t = topics.get(id);
     if (c.lessons?.[p.id]?.openedAt) t.opened = true;
-    const marked = /必考|重点|考点|核心|必须掌握/.test(p.text);
+    const marked = emphasized(p.text);
     if (role === "试卷") t.papers.add(set);
     t.sources.add(f.id);
     t.evidence.add(role === "试卷" ? "卷" + set : "文件" + f.id);
@@ -168,8 +174,8 @@ export function analyze(c, now = Date.now()) {
       (f.main ? 3 : 0) +
       (["教材", "课件"].includes(role) ? 2 : 0) +
       Math.min(p.text.length, 500) / 1000;
-    t.refs.push({ id: p.id, role });
-    mapping.set(revision(p), { topic: t, method: method || "recall" });
+    t.refs.push({ id: p.id, role, ...(labelOf(c,p) ? {manual:true} : {}) });
+    if (!f.overlap) mapping.set(revision(p), p);
     if (t.value === undefined || value > t.value) {
       t.value = value;
       t.page = p.id;
@@ -177,15 +183,18 @@ export function analyze(c, now = Date.now()) {
       t.minutes = methods[method]?.[2] || 12;
     }
   }
-  for (const a of c.history || []) {
-    const source = mapping.get(a.source?.revision);
-    if (
-      source &&
-      a.verified &&
-      a.method === source.method &&
-      !c.reserved?.includes(a.key)
-    )
-      source.topic.history.push(a);
+  if (c.history?.length) {
+    for (const review of reviewHistory(c, mapping, now, { includeSimulated: true })) {
+      const a = review.attempt;
+      if (!review.evidence || a.verified !== true || !Array.isArray(a.errors)) continue;
+      const source = topicInfo(c, mapping.get(a.source.revision));
+      if (a.method !== (source.method || "recall")) continue;
+      const t = topics.get(source.id);
+      t.history.push(a);
+      if (review.independent) t.independent++;
+      if (review.pass) t.passed++;
+      t.latest = review;
+    }
   }
   const result = [];
   for (const t of topics.values()) {
@@ -209,29 +218,16 @@ export function analyze(c, now = Date.now()) {
             : "B";
     const rank = c.ranks?.[id] || auto;
     if (c.ranks?.[id]) reasons.unshift("手动调整");
-    const independent = attempts.filter(
-        (x) => x.independent && x.confidence !== 1,
-      ),
-      passed = independent.filter((x) => !x.errors.length);
-    const last = attempts.at(-1);
-    // A delayed pass needs both pieces of evidence to remain in scope.
-    const previous = last?.delayed
-      ? attempts.slice(0, -1).findLast((a) => a.method === last.method)
-      : null;
-    const confirmed =
-      previous?.independent &&
-      !previous.errors.length &&
-      previous.confidence !== 1 && previous.confidence !== 2 &&
-      last.at - previous.at >= 86400000;
+    const last = t.latest?.attempt;
     const state = !last
       ? t.opened
         ? "已接触"
         : "未验证"
       : last.errors.length
         ? "需补习"
-        : !last.independent || last.confidence === 1 || last.confidence === 2
+        : !t.latest.pass
           ? "待换题"
-          : confirmed
+          : t.latest.evidence.retest
             ? "已复测"
             : "待复测";
     const due =
@@ -246,9 +242,7 @@ export function analyze(c, now = Date.now()) {
         last.errors[0].name +
         "」这一步，换一道题验证。"
       : state === "待换题"
-        ? last.confidence === 2 && last.independent
-          ? "上次虽答对但不确定，先换一题验证，不必重学整节。"
-          : "上次猜对、回看或已做过，请独立完成另一题。"
+        ? t.latest.evidence.action
         : state === "待复测"
           ? "间隔一天后再用新题验证。"
           : null;
@@ -285,8 +279,8 @@ export function analyze(c, now = Date.now()) {
       repairPage: last?.errors.length && last.attemptId
         ? t.refs.find(r=>c.lessons?.[r.id]?.result?.attemptId===last.attemptId)?.id : undefined,
       attempts: attempts.length,
-      independent: independent.length,
-      passed: passed.length,
+      independent: t.independent,
+      passed: t.passed,
       hinted: attempts.filter(
         (x) =>
           !x.errors.length &&

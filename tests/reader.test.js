@@ -1,3 +1,5 @@
+import { current, readerPracticeKind, startReaderPractice, submit } from "../src/training.js";
+import { availableLesson, questionKey } from "../src/questions.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { syllabus, writeSection } from "../src/reader.js";
@@ -146,4 +148,44 @@ test("判定、建表、求 FIRST 和求 FOLLOW 分别归组，不把知识标�
     syllabus(c, allow).clusters.map((g) => g.name),
     ["LL(1) 条件判定", "LL(1) 预测分析表", "求 FIRST 集", "求 FOLLOW 集"],
   );
+});
+
+
+test("教材未见题跳过已曝光、已作答、预留及已开题项，耗尽不退回旧题", () => {
+  const c = fixture(["电路原理：欧姆定律 U=IR，根据电阻与端电压求电流。"]);
+  const [p] = c.pages;
+  const keys = availableLesson(c, p).questions.map(questionKey);
+  c.history = [{key: keys[0]}];
+  c.exposures = {[keys[1]]: 1, [keys[2]]: 2};
+  c.reserved = [keys[3]];
+  c.seen = keys.slice(4, -1);
+  assert.equal(readerPracticeKind(c, p, allow), "fresh");
+  startReaderPractice(c, p, allow);
+  const l = c.lessons[p.id];
+  assert.equal(l.session.key, keys.at(-1));
+  assert(l.session.unseenAtStart);
+  l.session.draft = ["1"];
+  assert.equal(readerPracticeKind(c, p, allow), "resume");
+  assert.throws(() => startReaderPractice(c, p, allow), /进行中/);
+  assert.deepEqual(l.session.draft, ["1"]);
+  submit(c, l, { answers: current(l).answers, confidence: 4 });
+  assert(c.history.at(-1).independent);
+  assert.equal(readerPracticeKind(c, p, allow), "review");
+  const before = structuredClone(c);
+  assert.throws(() => startReaderPractice(c, p, allow), /暂无/);
+  assert.deepEqual(c, before);
+});
+
+test("教材原文回忆、待校对和撤范围段落不可当作未见应用题", () => {
+  const c = fixture(["候鸟是随季节迁徙的鸟类。留鸟是终年生活在同一地区的鸟类。旅鸟是在迁徙途中短暂停留的鸟类。"]);
+  c.history = [];
+  const [p] = c.pages;
+  assert.equal(readerPracticeKind(c, p, allow), "recall");
+  assert.throws(() => startReaderPractice(c, p, allow), /暂无/);
+  p.unverified = true;
+  assert.equal(readerPracticeKind(c, p, allow), undefined);
+  p.unverified = false;
+  p.on = false;
+  assert.equal(readerPracticeKind(c, p, allow), undefined);
+  assert.deepEqual(c.lessons, {});
 });

@@ -1,8 +1,7 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { initialize } from "./runtime.js";
 import { setTimeout as sleep } from "node:timers/promises";
-if (existsSync(".env")) process.loadEnvFile(".env");
-const port = process.env.PORT || 4321;
+const { dev, test, port } = initialize();
 const url = "http://127.0.0.1:" + port;
 async function available(u) {
   try {
@@ -20,13 +19,13 @@ function open() {
     child.unref();
   }
 }
-if (await available(url + "/api/list")) {
+if (!dev && !test && await available(url + "/api/list")) {
   console.log("已有运行中的学习服务：" + url);
   open();
   process.exit(0);
 }
 if (
-  process.env.AI_ENDPOINT === "http://127.0.0.1:11485/api/chat" &&
+  !dev && !test && process.env.AI_ENDPOINT === "http://127.0.0.1:11485/api/chat" &&
   !(await available("http://127.0.0.1:11485/api/tags"))
 ) {
   const runner = spawn("ollama", ["serve"], {
@@ -46,5 +45,6 @@ if (
   )
     await sleep(500);
 }
-await import("./server.js");
+const { ready } = await import("./server.js");
+await ready;
 open();

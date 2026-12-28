@@ -1,16 +1,21 @@
+import { createServer } from "node:net";
 import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, mkdirSync, existsSync } from "node:fs";
 import assert from "node:assert/strict";
 mkdirSync("work", { recursive: true });
+const socket = createServer().listen(0, "127.0.0.1");
+await once(socket, "listening");
+const port = String(socket.address().port);
+await new Promise(resolve => socket.close(resolve));
 const dir = mkdtempSync("work/ui-"),
-  url = "http://127.0.0.1:4398";
+  url = "http://127.0.0.1:" + port;
 let child, browser;
 async function start() {
   child = spawn(process.execPath, ["src/server.js"], {
     windowsHide: true,
-    env: { ...process.env, PORT: "4398", STUDY_DATA: dir },
+    env: { ...process.env, STUDY_TEST: "1", DEEPSEEK_API_KEY: "", AI_KEY: "", VISION_MODEL: "", AI_ENDPOINT: "", AI_MODEL: "", PORT: port, STUDY_DATA: dir },
     stdio: ["ignore", "pipe", "inherit"],
   });
   await Promise.race([

@@ -300,3 +300,26 @@ a:focus-visible {
     grid-column: span 2;
   }
 }
+
+.course-intro { gap: 24px; }
+.course-intro a { color: #d2fa91; }
+.course-intro .target-note { font-size: 14px; margin: 18px 0 0; }
+.result-route { border-top: 1px solid #dce5dc; margin-top: 20px; padding-top: 16px; }
+@media (max-width: 720px) {
+  .course-intro { display: block; }
+  .course-intro .course-score {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    border: none;
+    padding: 0;
+    margin-top: 12px;
+  }
+  .course-score strong, .course-score span { font-size: 16px; }
+  .timeline .task > div { min-width: 0; }
+}
+@media (max-width: 480px) {
+  #schedule .fields { grid-template-columns: minmax(0, 1fr); }
+  #schedule .fields :is(input,select) { width: 100%; }
+  #schedule .fields label { min-width: 0; }
+}

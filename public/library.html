@@ -10,7 +10,7 @@
   />
   <header>
     <div class="row">
-      <strong><i></i>资料中心</strong
+      <strong><i></i>资料中心<span id="devBadge" hidden>开发版 · 独立数据</span></strong
       ><select id="courses" aria-label="选择已有课程"></select
       ><a id="home" href="/">返回课堂 →</a>
     </div>
@@ -50,7 +50,7 @@
           在浏览器扩展管理页开启开发者模式，加载项目中的 extension
           文件夹。登录后打开已公布的作业或课程，展开解析，点击扩展图标，预览题数、图片数和缺失项后，可「保存采集包」并在下方选择
           .bspot
-          文件导入，或点「直送到资料中心」在本页选择课程后导入。只采当前可见内容，不读取登录信息。不能完整显示时，改用长截图。雨课堂课件优先从学习日志打印为
+          文件导入。「直送到资料中心」只发往原入口（4321），开发版（4322）请手动导入采集包。只采当前可见内容，不读取登录信息。不能完整显示时，改用长截图。雨课堂课件优先从学习日志打印为
           PDF，多联版在下方按行列拆页。
         </p>
       </details>
@@ -113,7 +113,14 @@
     <section id="workspace" hidden>
       <aside class="box">
         <input id="filter" placeholder="搜索文件名或来源" />
-        <div id="catalog"></div>
+        <div class="file-list">
+          <details id="ocrQueue" hidden>
+            <summary></summary>
+            <small>按低置信行从少到多，逐页对照原图保存</small>
+            <div id="ocrPages"></div>
+          </details>
+          <div id="catalog"></div>
+        </div>
       </aside>
       <div>
         <section class="box" id="reader">

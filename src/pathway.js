@@ -1,7 +1,11 @@
+import { isolation } from "./papers.js";
+import { units } from "./units.js";
 import { coaching } from "./coaching.js";
 
 // These checks teach a decision, not an answer from the independent question pool.
 const paths = {
+  ...Object.fromEntries(Object.entries(units).map(([key,u]) =>
+    [key,{need:u.inputs,boundary:u.use,deep:u.deep,contrast:u.contrast,checks:u.checks}])) ,
   nfa: {
     need: "先分清读一个字符和不读字符，否则会把两次转移合成一步。",
     boundary: "题目若要求最小化，还需划分等价状态；确定化本身不保证状态最少。",
@@ -88,7 +92,7 @@ const paths = {
     ],
   },
 };
-export function pathway(l, p) {
+export function pathway(l, p, blocked = () => false) {
   const path = paths[l.method];
   if (!path) return;
   const card = coaching[l.method];
@@ -102,7 +106,7 @@ export function pathway(l, p) {
       "原文含 ϵ 或 λ，本练习用 ε 表示空串。符号不一定等义，请核对原文。",
     );
   const index = l.remedy?.focus ?? 0;
-  return {
+  const result = {
     ...path,
     notation,
     checks: path.checks
@@ -113,8 +117,10 @@ export function pathway(l, p) {
         why,
         index: i,
       }))
+      .filter(item => !blocked(JSON.stringify(item)))
       .sort((a, b) => Number(b.index === index) - Number(a.index === index)),
   };
+  if (!blocked(JSON.stringify(result))) return result;
 }
 const alternatives = {
   概念不清: "合上例题，用自己的话说出关键术语，再做第一步自检。",
@@ -123,6 +129,7 @@ const alternatives = {
   书写或计算失误: "逐项抄回中间结果，与原题逐字符核对。",
 };
 const probes = {
+  ...Object.fromEntries(Object.entries(units).map(([key,u]) => [key,u.probes])),
   nfa: [
     [
       "只存在 P 到 Q 的 ε 边。从 P 出发不读输入，哪些状态可达？",
@@ -180,7 +187,14 @@ const probes = {
     ],
   ],
 };
-export function diagnose(l, prev) {
+function safeProbe(method, index, blocked) {
+  const probe = probes[method]?.[index];
+  if (!probe) return;
+  const [question, choices, correct, why] = probe;
+  if (!blocked(JSON.stringify({question,choices,why})) &&
+      !blocked("答案：" + choices[correct])) return probe;
+}
+export function diagnose(l, prev, blocked = () => false) {
   const r = l.result;
   const e = r.errors[0];
   if (!e) return;
@@ -193,7 +207,7 @@ export function diagnose(l, prev) {
         (x.answer === "ε") === (e.answer === "ε") &&
         (x.answer === "×") === (e.answer === "×")),
   );
-  const probe = probes[l.method]?.[index];
+  const probe = safeProbe(l.method,index,blocked);
   const cause = r.confidence >= 3 ? "用错方法" : "概念不清";
   return {
     cause,
@@ -206,6 +220,8 @@ export function diagnose(l, prev) {
   };
 }
 function currentField(l, e) {
+  if (Object.hasOwn(units,l.method))
+    return l.questions[l.index % l.questions.length].fields.indexOf(e.name);
   if (l.method === "nfa") return e.name.includes("初始 ε") ? 0 : 1;
   if (l.method === "first") return e.name.startsWith("FOLLOW") ? 1 : 0;
   if (l.method === "ll") return e.answer === "ε" ? 1 : 0;
@@ -226,8 +242,12 @@ export function reviseDiagnosis(c, cause, choice) {
   if (!attempt || !r.attemptId || c.reserved?.includes(attempt.key))
     throw Error("原记录已不可用");
   const updated = { ...r.diagnosis };
+  const probe = safeProbe(l.method,updated.focus,isolation(c.files || []));
+  if (!probe) {
+    delete updated.probe;
+    delete updated.proof;
+  }
   if (choice !== undefined) {
-    const probe = probes[l.method]?.[updated.focus];
     if (
       !probe ||
       updated.proof ||

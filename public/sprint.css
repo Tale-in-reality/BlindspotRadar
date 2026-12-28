@@ -1,0 +1,41 @@
+#sprint {
+  max-width: 56rem;
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+#sprint .sp-tools, #sprint .sp-settings {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: .55rem;
+  margin-block: 1rem;
+}
+#sprint .sp-settings label { flex: 1 1 10rem; min-width: 0; }
+#sprint input { width: 100%; min-width: 0; }
+#sprint button { min-height: 42px; }
+#sprint [data-sprint-minutes][aria-pressed="false"] { color: #22554c; background: #edf5f1; }
+#sprint [aria-pressed="true"] { outline: 2px solid #236c5c; outline-offset: 2px; }
+#sprint .sp-book { background: white; color: #193832; padding: clamp(.85rem, 3vw, 2.5rem); line-height: 1.7; }
+#sprint table { width: 100%; border-collapse: collapse; }
+#sprint td, #sprint th { text-align: left; padding: .5rem; border-bottom: 1px solid #cbdcd5; }
+#sprint th:last-child, #sprint td:last-child { text-align: right; width: 4em; font-variant-numeric: tabular-nums; }
+#sprint article { padding: 1rem 0; border-top: 2px solid #287461; }
+#sprint article h3 { margin: 0; }
+#sprint small { color: #516867; font-size: .9em; }
+#sprint summary { padding-block: .7rem; cursor: pointer; }
+#sprint details { border-bottom: 1px solid #cbdcd5; }
+@media (max-width: 520px) {
+  #sprint .sp-tools button { flex: 1 1 auto; }
+  #sprint .sp-settings label { flex-basis: 100%; }
+}
+@media print {
+  body:has(#sprint) > :not(main), #sprint .sp-controls, #sprint .sp-tools { display: none !important; }
+  body:has(#sprint), main:has(#sprint), #sprint, #sprint .sp-book {
+    margin: 0; padding: 0; background: white; color: black; width: auto; max-width: none;
+    font-size: 11pt; line-height: 1.45;
+  }
+  #sprint article, #sprint tr, #sprint details { break-inside: avoid; }
+  #sprint h2, #sprint h3 { break-after: avoid; }
+  #sprint thead { display: table-header-group; }
+  #sprint p { orphans: 2; widows: 2; }
+}

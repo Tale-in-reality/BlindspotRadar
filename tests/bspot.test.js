@@ -124,7 +124,7 @@ async function launchService(dir) {
   const port = await freePort();
   const child = spawn(process.execPath, ["src/server.js"], {
     windowsHide: true,
-    env: { ...process.env, PORT: String(port), STUDY_DATA: dir },
+    env: { ...process.env, STUDY_TEST: "1", DEEPSEEK_API_KEY: "", AI_KEY: "", VISION_MODEL: "", AI_ENDPOINT: "", AI_MODEL: "", PORT: String(port), STUDY_DATA: dir },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let log = "";

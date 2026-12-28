@@ -1,5 +1,6 @@
+import { studyRedactions } from "./study-privacy.js";
 import { checkLayout, indexPacket, questionRecord, studyText } from "./assignment.js";
-import { availableLesson, matches, questionKey, reservedKeys } from "./questions.js";
+import { teachingLesson, matches, questionKey } from "./questions.js";
 import fs from "node:fs";
 import os from "node:os";
 import { join, resolve, extname } from "node:path";
@@ -11,7 +12,8 @@ import { chapters } from "./scope.js";
 import { guide } from "./learn.js";
 import { detect } from "./methods.js";
 import { roleOf, revision } from "./topics.js";
-import { indexPapers, isolation } from "./papers.js";
+import { indexPapers } from "./papers.js";
+import { applyHoldout } from "./holdout.js";
 import { studyCopy } from "./homework.js";
 import { extractLab } from "./labs.js";
 const exec = promisify(execFile);
@@ -815,19 +817,13 @@ const tokens = (f) =>
       )
       .slice(0, 5000),
   );
-export function rebuild(c, reset = false) {
+export function rebuild(c, reset = false, { refreshQuestions = false } = {}) {
   for (const f of c.files) indexPacket(f);
   indexPapers(c.files);
-  const blocked = isolation(c.files);
-  const heldPapers = new Set(c.files.filter(f=>f.hold && f.paperId).map(f=>f.paperId));
-  for (const f of c.files) {
-    delete f.overlap;
-    if (f.hold || f.failed || f.duplicate) continue;
-    if (heldPapers.has(f.paperId) || f.results.some(r=>blocked(r.text) || r.revisions?.some(old=>blocked(old.text)))) f.overlap = true;
-  }
-  const reserved = reservedKeys(c.files);
-  const poolChanged = reserved.join() !== (c.reserved || []).join();
-  c.reserved = reserved;
+  const priorKeys = c.reserved || [];
+  const blocked = applyHoldout(c);
+  const reserved = c.reserved;
+  const poolChanged = refreshQuestions || reserved.join() !== priorKeys.join();
   const previous = new Map();
   for (const p of c.pages || []) {
     const k = JSON.stringify([p.file, p.loc, p.ch, p.offset || 0]);
@@ -841,16 +837,18 @@ export function rebuild(c, reset = false) {
   );
   const prior = c.pages?.[c.active],
     sources = c.files.filter(
-      (f) => !f.failed && !f.duplicate && !f.hold && roleOf(f) !== "答案",
+      (f) => !f.failed && !f.duplicate && !f.hold && !f.overlap && roleOf(f) !== "答案",
     );
   for (const f of c.files.filter((x) => x.hold || x.overlap || roleOf(x)==="答案")) {
     delete f.related;
     delete f.match;
     delete f.similar;
   }
-  const teaching = sources.map(f=>roleOf(f)==="实验" ? {...f,results:extractLab(f).copy}:studyCopy(f));
-  const refs = sources.filter((f) => f.main && !f.overlap);
-  let sets = teaching.map((f) => f.overlap ? new Set() : tokens(f));
+  const teaching = sources.map(f => studyRedactions(
+    roleOf(f) === "实验" ? { ...f, results: extractLab(f).copy } : studyCopy(f),
+  ));
+  const refs = sources.filter((f) => f.main);
+  const sets = teaching.map(tokens);
   sources.forEach((f, i) => {
     f.related = [];
     delete f.similar;
@@ -873,10 +871,26 @@ export function rebuild(c, reset = false) {
     f.match = f.related.find((r) => refs.some((m) => m.id === r.id));
     f.related = f.related.slice(0, 3);
   });
-  const readable=teaching.filter(f=>!heldPapers.has(f.paperId)).map(f=>!f.overlap ? f : {
-    ...f,results:f.results.map(r=>blocked(r.text) || blocked(studyText(r)) ? {loc:r.loc,text:""} : r),
-  });
-  c.pages = chapters(readable, c.scope);
+  // A method upgrade can split a formerly merged paragraph or merge
+  // neighbouring ones. Keep manual exclusions on *all* its source rows.
+  const excludedRows = new Map();
+  if (!reset) {
+    const rows = new Map(teaching.map(f=>[f.id, f.results]));
+    for (const p of c.pages || []) {
+      if (p.on || p.unverified || !/^(段|非空段落)/.test(p.loc)) continue;
+      const source = rows.get(p.file);
+      if (!source) continue;
+      if (!excludedRows.has(p.file)) excludedRows.set(p.file,new Set());
+      const locs = excludedRows.get(p.file);
+      locs.add(p.loc);
+      if (!p.end || p.end === p.loc) continue;
+      const start = source[p.partIndex]?.loc === p.loc ? p.partIndex : source.findIndex(r=>r.loc===p.loc);
+      if (start < 0) continue;
+      const end = source.findIndex((r,i)=>i>start && r.loc===p.end);
+      for(let i=start+1;i<=end;i++) locs.add(source[i].loc);
+    }
+  }
+  c.pages = chapters(teaching, c.scope, excludedRows);
   if (reserved.length) {
     c.pages = c.pages.filter((p) => !matches(p.text).some(({key}) => reserved.includes(key)));
     c.pages.forEach((p, i) => p.id = i);
@@ -897,7 +911,8 @@ export function rebuild(c, reset = false) {
     if (prev && !prev.pending && !p.unverified && !reset && prev.reason === p.reason) p.on = prev.on;
     else if (
       !reset &&
-      previous.has(JSON.stringify([p.file, p.loc, p.ch, p.offset || 0]))
+      (previous.has(JSON.stringify([p.file, p.loc, p.ch, p.offset || 0])) ||
+       excludedRows.get(p.file)?.has(p.loc))
     ) {
       p.on = false;
       p.reason = "之前未纳入，请复核";
@@ -906,7 +921,7 @@ export function rebuild(c, reset = false) {
       const l = prev.l;
       if (!poolChanged && (l.method || "recall") === (detect(p.text) || "recall")) c.lessons[p.id] = l;
       else {
-        const replacement = availableLesson(c,p);
+        const replacement = teachingLesson(c, p, blocked);
         const q = l.questions[l.index % l.questions.length];
         const index = q && replacement?.questions.findIndex((x) => questionKey(x) === questionKey(q));
         if (index >= 0) {

@@ -181,6 +181,10 @@ export function template(method) {
 export function local(p) {
   const method = detect(p.text);
   if (method) return template(method);
+  return recallLesson(p);
+}
+
+export function recallLesson(p) {
   if (
     unsupported(p.text.normalize("NFKC")) ||
     /cache|高速缓[冲存]/i.test(p.text)
@@ -273,6 +277,7 @@ function norm(x, kind) {
     const terms = s.replace(/^\{(.*)\}$/, "$1").split(/[,、]/);
     return [...new Set(terms)].sort().join(",");
   }
+  if (kind === "statePath") return s.replace(/->/g,"→");
   if (kind === "grammar") return s;
 
   return /^-?\d{1,12}(?:\.\d{1,10})?$/.test(s) ? String(Number(s)) : s;
