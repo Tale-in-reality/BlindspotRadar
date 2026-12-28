@@ -10,7 +10,7 @@ import { parse } from "./parse.js";
 import { chapters } from "./scope.js";
 import { guide } from "./learn.js";
 import { detect } from "./methods.js";
-import { roleOf } from "./topics.js";
+import { roleOf, revision } from "./topics.js";
 import { indexPapers, isolation } from "./papers.js";
 import { studyCopy } from "./homework.js";
 import { extractLab } from "./labs.js";
@@ -880,6 +880,15 @@ export function rebuild(c, reset = false) {
   if (reserved.length) {
     c.pages = c.pages.filter((p) => !matches(p.text).some(({key}) => reserved.includes(key)));
     c.pages.forEach((p, i) => p.id = i);
+  }
+  if(c.methodComparison){
+    const valid=new Set(c.pages.map(revision));
+    if(c.methodComparison.sources.some(k=>!valid.has(k))||blocked(JSON.stringify(c.methodComparison)))delete c.methodComparison;
+  }
+  if (c.tutorials) {
+    const keep=new Set(c.pages.map(revision));
+    for(const [key,unit] of Object.entries(c.tutorials))
+      if(!keep.has(key)||blocked(JSON.stringify(unit)))delete c.tutorials[key];
   }
   c.lessons = {};
   c.active = null;

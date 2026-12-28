@@ -253,13 +253,17 @@ function renderEvidence(openId) {
     )
     .join("");
   const pending=items.filter(q=>!q.confirmed);
+  const conflicts=pending.filter(q=>q.conflict);
+  const filter=$("conflictOnly")?.checked,queueOnly=$("reviewQueue")?.checked;
   const questions = items
     .map(
       (
         q,
-      ) => `<details data-review-id="${h(q.id)}" data-review="${q.confirmed?"done":"pending"}" ${q.id === openId ? "open" : ""}><summary>${h(q.name)} · ${q.number ? "第 " + h(q.number) + " 题" : "题号待核对"} · ${h(q.status)}</summary>
+      ) => `<details data-review-id="${h(q.id)}" data-stamp="${q.fingerprint}" data-conflict="${!!q.conflict}" data-review="${q.confirmed?"done":"pending"}" ${q.id === openId ? "open" : ""}><summary>${h(q.name)} · ${q.number ? "第 " + h(q.number) + " 题" : "题号待核对"} · ${h(q.status)}</summary>
     <pre>${h(q.stem)}</pre>${q.refs.map(source).join("")}
     ${q.mine ? "<p>我的作答　" + h(q.mine) + "</p>" : ""}${q.comment ? "<p>批注　" + h(q.comment) + "</p>" : ""}
+    ${q.conflict?`<p class="warn">候选不同、题号重复或来源变化。对照题干、单位和原页；无法判断时保留待复核。</p><label>复核依据（仅本地）<input class="reviewNote" maxlength="240" value="${h(q.review?.note||"")}" placeholder="例如：已核对原卷第 3 页单位"></label>`:""}
+    ${q.review?`<p>上次核对：${h(new Date(q.review.at).toLocaleString())} ${h(q.review.note)}</p>`:""}
     ${q.candidates
       .map(
         (
@@ -281,20 +285,26 @@ function renderEvidence(openId) {
       : "") +
     (items.length
       ? `<details ${openId ? "open" : ""}><summary>作业与思考题 · ${items.length} 题</summary>
+     <label><input type="checkbox" id="conflictOnly">仅未解决的冲突与歧义 · ${conflicts.length} 题</label>
      <label><input type="checkbox" id="reviewQueue">只看待复核 · ${pending.length} 题（含冲突、未确认和缺答案）</label>
      <p>同组同题号的答案只列为候选。请先核对来源，确认结果仅供复习，不参与自动判分。</p>${questions}</details>`
       : "");
-  const queue=$("reviewQueue");
-  const filter=$("reviewKind");
-  filter.onchange=()=>{
-    $("reviewEntries").innerHTML=review.filter(r=>!filter.value||r.kind===filter.value).map(r=>
+  const kindFilter=$("reviewKind");
+  kindFilter.onchange=()=>{
+    $("reviewEntries").innerHTML=review.filter(r=>!kindFilter.value||r.kind===kindFilter.value).map(r=>
       `<p>${h(r.kind)} · ${h(r.reason)} · ${h(r.name)} ${source(r)}
       ${r.question?`<button class="ghost" data-open-review="${h(r.question)}">查看题目</button>`:""}</p>`).join("")||"<p>此类暂无待复核项。</p>";
   };
-  filter.onchange();
-  if (queue) queue.onchange=()=>{
-    for(const row of root.querySelectorAll('[data-review="done"]')) row.hidden=queue.checked;
-  };
+  kindFilter.onchange();
+  const queue=$("reviewQueue"),conflict=$("conflictOnly");
+  if(queue){
+    queue.checked=!!queueOnly;conflict.checked=!!filter;
+    conflict.onchange=queue.onchange=()=>{
+      for(const row of root.querySelectorAll("[data-review]"))
+       row.hidden=(queue.checked||conflict.checked)&&row.dataset.review==="done"||conflict.checked&&row.dataset.conflict!=="true";
+    };
+    queue.onchange();
+  }
 }
 function report() {
   renderEvidence();
@@ -349,15 +359,20 @@ function report() {
 }
 $("filter").oninput = catalog;
 function catalog() {
-  $("catalog").innerHTML = c.files
-    .filter(
-      (x) =>
-        !x.duplicate &&
-        [x.path, x.name, x.source]
-          .join(" ")
-          .toLowerCase()
-          .includes($("filter").value.toLowerCase()),
-    )
+  const files = c.files.filter(x => !x.duplicate &&
+    [x.path,x.name,x.source].join(" ").toLowerCase().includes($("filter").value.toLowerCase()));
+  const queue = files.filter(x=>!x.hold && !x.overlap && !x.failed)
+    .flatMap(x=>(x.pendingOCR || []).map(r=>({x,r})))
+    .sort((a,b)=>(a.r.uncertain || 0)-(b.r.uncertain || 0));
+  const panel = $("ocrQueue"), pages = $("ocrPages");
+  panel.hidden = !queue.length;
+  panel.querySelector("summary").textContent = "待校对 OCR · " + queue.length + " 页";
+  const top = pages.scrollTop;
+  pages.innerHTML = queue.map(({x,r}) =>
+    `<button class="${f?.id === x.id && idx === r.i ? "active" : ""}" data-file="${h(x.id)}" data-part="${r.i}">${h(x.name)} · ${h(r.loc)} · ${r.uncertain||0} 行待查</button>`
+  ).join("");
+  pages.scrollTop = top;
+  $("catalog").innerHTML = files
     .map(
       (x) =>
         `<button class="${f?.id === x.id ? "active" : ""}" data-file="${x.id}">${h(x.name)}<em>${h(x.source)} · ${x.parts} 段 · ${h(x.report.status)} ${x.failed ? "读取失败" : x.hold || x.overlap ? "隔离" : x.main ? "主资料" : ""}</em></button>`,
@@ -371,6 +386,10 @@ document.onclick = (e) => {
   if(jump){
     const target=$("evidence").querySelector('[data-review-id="'+CSS.escape(jump.dataset.openReview)+'"]');
     if(target){
+      if (target.hidden) {
+        $("reviewQueue").checked = $("conflictOnly").checked = false;
+        $("reviewQueue").onchange();
+      }
       target.parentElement.open=true;
       target.open=true;
       target.scrollIntoView({block:"center"});
@@ -386,6 +405,8 @@ document.onclick = (e) => {
         action: "linkAnswer",
         question: action.dataset.question,
         choice: action.dataset.choice || null,
+        fingerprint:action.closest("[data-stamp]").dataset.stamp,
+        note:action.closest("[data-stamp]").querySelector(".reviewNote")?.value||"",
       });
       renderEvidence(action.dataset.question);
     });

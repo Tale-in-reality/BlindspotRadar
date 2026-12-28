@@ -174,6 +174,7 @@ export function homework(c) {
     const fingerprint = hash(
       q.id,
       candidates.map((a) => a.id).sort(),
+      (group ? qs.get(group) : []).map((x) => x.id).sort(),
       sourceRows.map((row) => [
         row?.loc,
         row?.revisions?.length || 0,
@@ -181,12 +182,12 @@ export function homework(c) {
       ]),
     );
     const possible = new Set(candidates.map((x) => normalize(x.answer)));
+    const decision = c.answerReviews?.[q.id];
     const selected = c.answerLinks?.[q.id];
-    const latest = c.answerChecks?.[q.id];
-    const chosen =
-      !unsafe && (!latest || latest === fingerprint)
-        ? candidates.find((x) => x.id === selected)
-        : undefined;
+    const stale =
+      selected != null &&
+      ((decision?.fingerprint ?? c.answerChecks?.[q.id]) !== fingerprint);
+    const chosen = !unsafe && !stale && candidates.find((x) => x.id === selected);
     const ambiguous =
       group && qs.get(group).length > 1 && candidates.length > direct.length;
     const status = unsafe
@@ -212,15 +213,32 @@ export function homework(c) {
       candidates,
       unsafe,
       fingerprint,
+      conflict: possible.size > 1 || Boolean(ambiguous) || stale,
+      review:
+        !stale && decision?.fingerprint === fingerprint ? decision : undefined,
     };
   });
 }
-export function linkAnswer(c, id, choice) {
+export function linkAnswer(c, id, choice, note = "", fingerprint) {
   const q = homework(c).find((x) => x.id === id);
   if (q?.unsafe && choice !== null)
     throw Error("题干或参考答案待校对，请先核对原文");
   if (!q || (choice !== null && !q.candidates.some((x) => x.id === choice)))
     throw Error("答案或题目来源已变化，请重新核对");
+  if (
+    typeof note !== "string" ||
+    note.length > 240 ||
+    (fingerprint !== undefined && q.fingerprint !== fingerprint)
+  )
+    throw Error("复核依据过长或候选已变化，请刷新");
+  c.answerReviews ??= {};
+  if (choice === null) delete c.answerReviews[id];
+  else
+    c.answerReviews[id] = {
+      fingerprint: q.fingerprint,
+      note: note.trim(),
+      at: Date.now(),
+    };
   c.answerLinks ??= {};
   c.answerChecks ??= {};
   if (choice === null) delete c.answerChecks[id];

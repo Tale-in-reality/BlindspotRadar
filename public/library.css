@@ -32,6 +32,17 @@ select {
   max-height: 74vh;
   overflow: auto;
 }
+#ocrQueue {
+  margin: 10px 0;
+}
+#ocrPages {
+  max-height: 24vh;
+  overflow: auto;
+}
+#ocrQueue[open] + #catalog {
+  max-height: 42vh;
+}
+#ocrPages button,
 #catalog button {
   width: 100%;
   border-radius: 0;
@@ -42,6 +53,8 @@ select {
   border-bottom: 1px solid #dce9da;
   overflow-wrap: anywhere;
 }
+#ocrPages button:hover,
+#ocrPages button.active,
 #catalog button:hover,
 #catalog button.active {
   background: #ecf5dc;

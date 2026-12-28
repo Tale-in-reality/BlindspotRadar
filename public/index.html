@@ -7,6 +7,9 @@
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/study.css" />
     <script defer src="/study.js"></script>
+    <script defer src="/lab.js"></script>
+    <script defer src="/tutor.js"></script>
+    <script defer src="/cloud.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -14,6 +17,7 @@
       <div class="row">
         <strong><i></i>盲点雷达</strong>
         <div class="tools">
+          <button data-act="settings" id="providerLabel">模型设置</button>
           <a href="/library" id="lib">资料中心</a><em id="mode"></em
           ><select id="switch" aria-label="切换课程"></select
           ><button type="button" data-act="new">＋ 新建课程</button>

@@ -113,6 +113,11 @@
     <section id="workspace" hidden>
       <aside class="box">
         <input id="filter" placeholder="搜索文件名或来源" />
+        <details id="ocrQueue" hidden>
+          <summary></summary>
+          <small>按低置信行从少到多排列，逐页对照原图保存。</small>
+          <div id="ocrPages"></div>
+        </details>
         <div id="catalog"></div>
       </aside>
       <div>

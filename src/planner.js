@@ -1,3 +1,4 @@
+import { focusTopics } from "./focus.js";
 import { orderTopics } from "./dependencies.js";
 const MINUTE = 60000;
 const ceilMinute = (n) => Math.ceil(n / MINUTE) * MINUTE;
@@ -17,6 +18,7 @@ export function configuration(data, now = Date.now()) {
     end = integer(data.end, 1, 1440);
   if (start >= end) throw Error("每日结束时间要晚于开始时间");
   return {
+    ...(data.focus===true?{focus:true}:{}),
     exam: data.exam,
     budget: integer(data.budget, 0, 100000),
     daily: integer(data.daily, 1, 1440),
@@ -67,7 +69,7 @@ function availability(conf, now, occupied, done, shared) {
 }
 function unit(t, goal, now) {
   const review = t.due !== null && t.due !== undefined;
-  const prep = !review && t.hint ? 5 : 0;
+  const prep = !review && t.hint && !t.focus ? 5 : 0;
   const minutes = review ? Math.min(15, t.minutes) : t.minutes + (t.bridge?.minutes || 0);
   const mastery =
     t.state === "已复测"
@@ -81,6 +83,7 @@ function unit(t, goal, now) {
   const reachable = t.abilities.includes("综合") && goal < 75 ? 0.6 : 1;
   const gain = (weight * mastery * reachable + (prep ? 0.12 : 0)) / minutes;
   return {
+    ...(t.focus?{focus:t.focus}:{}),
     topic: t.id,
     bridge: review ? undefined : t.bridge,
     blockReason: t.blockReason,
@@ -92,7 +95,7 @@ function unit(t, goal, now) {
     prep,
     review,
     ready: t.due || now,
-    priority: (review && t.due <= now ? 1 : 0) + gain,
+    priority: (review && t.due <= now ? 1 : 0) + gain*(t.bonus||1),
     reason: review ? t.reminder : t.reason + (prep ? " · 先补 5 分钟基础" : ""),
     finish: t.canPractice ? "完成一道题并核对结果" : "读完原文并复述要点",
     canPractice: t.canPractice,
@@ -201,7 +204,7 @@ export function replan(c, topics, occupied, now = Date.now(), shared = null) {
   if (!c.exam) return;
   const version = (c.plan?.version || 0) + 1;
   c.plan = {
-    ...schedule(topics, c.exam, now, occupied, c.completed || [], shared),
+    ...schedule(c.exam.focus?focusTopics(c,topics):topics, c.exam, now, occupied, c.completed || [], shared),
     version,
   };
 }

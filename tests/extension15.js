@@ -394,6 +394,16 @@ try {
     (f) => /^(png|jpe?g|webp)$/.test(f.kind) && !f.duplicate && !f.failed,
   );
   assert.ok(bspotA, "采集包入库");
+  const libraryA = await getJson(BASE + "/api/course?id=" + courseA.id + "&view=library");
+  const pending = libraryA.files.flatMap(f => f.pendingOCR || []);
+  assert.equal(await lib.locator("#ocrPages button").count(),pending.length);
+  if (pending.length) {
+    await lib.click("#ocrQueue summary");
+    await lib.locator("#ocrPages button").first().click();
+    await lib.locator("#ocrPages button.active").waitFor();
+    assert.equal(await lib.locator("#catalog button").count(),3);
+    await lib.click("#ocrQueue summary");
+  }
   assert.equal(bspotA.source, "学习通");
   assert.equal(bspotA.title, "编译原理作业3");
   assert.equal(bspotA.packet.version, 2);
