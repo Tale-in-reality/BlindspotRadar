@@ -192,3 +192,60 @@ test("题目快照变化、预留和重复提交无法修改旧的诊断证据",
   assert.throws(() => reviseDiagnosis(c, undefined, 0));
   assert.equal(c.history[0].diagnosis.proof, undefined);
 });
+
+function multiple(method) {
+  const l = {...template(method), stage:"result", index:0};
+  const q = l.questions[0];
+  const answers = q.answers.map(()=>"?");
+  l.result = {answers,errors:grade(q,answers),attemptId:"multi",confidence:3};
+  l.result.diagnosis = diagnose(l);
+  const a = {...structuredClone(l.result), method, valid:true, verified:true,
+    source:{revision:"page"},key:"one",at:1};
+  return {history:[a],active:0,lessons:[l]};
+}
+
+test("多错步按规则合并，每类小测、自评和成绩彼此独立", () => {
+  for (const [method, rows] of Object.entries(cases)) {
+    const c = multiple(method);
+    const a = c.history[0], original = structuredClone(a.errors);
+    const d = a.diagnosis;
+    const groups = [d,...(d.additional || [])];
+    assert.equal(groups.length, rows.length, method);
+    for (const e of a.errors) assert.equal(groups.filter(g=>g.field.includes(e.name)).length,1);
+    for (const [step,[,x,y]] of [...rows.entries()].reverse()) {
+      reviseDiagnosis(c,undefined,x,"rule","multi",step);
+      reviseDiagnosis(c,undefined,y,"condition","multi",step);
+      if (step) assert.equal(a.diagnosis.proof,undefined);
+    }
+    for (const item of [a.diagnosis,...(a.diagnosis.additional || [])]) {
+      assert.equal(item.proof.pass,true);
+      assert.equal(item.conditionProof.pass,true);
+    }
+    assert.deepEqual(a.errors,original);
+    assert.equal(c.history.length,1);
+    assert.deepEqual(a.diagnosis,c.lessons[0].result.diagnosis);
+  }
+});
+
+test("同一新题按不同错步复核，未测和来源变化的错步没有复核结论", () => {
+  const c = multiple("cache");
+  const a = c.history[0];
+  for (const bad of [-1,3,"1",null,1.5])
+    assert.throws(()=>reviseDiagnosis(c,undefined,0,"rule","multi",bad));
+  assert.throws(()=>reviseDiagnosis(c,undefined,0,"rule","old",1));
+  reviseDiagnosis(c,undefined,1,"rule","multi",0);
+  reviseDiagnosis(c,undefined,0,"rule","multi",1);
+  reviseDiagnosis(c,"漏看条件",undefined,undefined,"multi",1);
+  assert.equal(a.diagnosis.corrected,undefined);
+  assert.equal(a.diagnosis.additional[0].corrected,"漏看条件");
+  const b = {...a, independent:true, key:"two",at:2,attemptId:"b",
+    errors:[a.errors[1]],diagnosis:undefined};
+  const check = next => diagnosisHistory([a,next])[0].diagnosis;
+  const d = check(b);
+  assert.equal(d.validation.sameStep,false);
+  assert.equal(d.additional[0].validation.sameStep,true);
+  assert.equal(d.additional[1].validation,undefined);
+  for (const patch of [{source:{revision:"new"}},{repeat:true},{confidence:1},{manual:true}])
+    assert.equal(check({...b,...patch}).additional[0].validation,undefined);
+  assert.equal(a.diagnosis.additional[0].validation,undefined);
+});

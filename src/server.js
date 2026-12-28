@@ -737,11 +737,11 @@ async function update(c, b) {
       break;
     case "probe":
       if (!Number.isInteger(b.choice) || !b.attemptId || !b.stage) throw Error("请选择当前诊断答案");
-      reviseDiagnosis(c,undefined,b.choice,b.stage,b.attemptId);
+      reviseDiagnosis(c,undefined,b.choice,b.stage,b.attemptId,b.step);
       break;
     case "diagnosis":
       if (!b.attemptId) throw Error("请从当前错题选择错因");
-      reviseDiagnosis(c,b.cause,undefined,undefined,b.attemptId);
+      reviseDiagnosis(c,b.cause,undefined,undefined,b.attemptId,b.step);
       break;
     case "repairTopic": {
       if (!c.groups.length || !p?.on || p.unverified || !b.attemptId ||
@@ -752,7 +752,9 @@ async function update(c, b) {
       break;
     }
     case "remedy":
-      revisitError(L);
+      if (b.step !== undefined && (!b.attemptId || b.attemptId !== L?.result?.attemptId))
+        throw Error("补习记录已变化");
+      revisitError(L, b.step);
       break;
     case "review":
       if (!L) throw Error("请先选择课堂");

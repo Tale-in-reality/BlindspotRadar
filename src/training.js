@@ -1,3 +1,4 @@
+import { diagnosisStep } from "./diagnosis.js";
 import { diagnose, pathway } from "./pathway.js";
 import { verifyReflection } from "./reflection.js";
 import { grade } from "./learn.js";
@@ -64,20 +65,22 @@ export function startQuestion(c, l, advance = false) {
 
 // Keep the submitted attempt immutable. Corrections are a separate, assisted
 // session on the same question, followed by the normal unseen-question search.
-export function revisitError(l) {
+export function revisitError(l, step = 0) {
   if (l?.stage !== "result" || !l.result.errors.length)
     throw Error("请从错题进入补习");
   const q = current(l);
-  const mistake = l.result.errors[0];
+  const d = step === 0 ? l.result.diagnosis : diagnosisStep(l.result.diagnosis, step);
+  const mistake = step === 0 ? l.result.errors[0]
+    : l.result.errors[d.errorIndex];
+  if (!mistake) throw Error("请从当前错题选择错步");
   const card = coaching[l.method];
   const focus = {
-    cache: 2 - (l.result.diagnosis?.focus ?? 0),
+    cache: 2 - (d?.focus ?? 0),
     spool: mistake.name.includes("等待") ? 1 : 2,
     first: mistake.name.startsWith("FOLLOW") ? 2 : 1,
     ll: mistake.answer === "ε" ? 2 : mistake.answer === "×" ? 0 : 1,
     nfa: mistake.name.includes("初始 ε") ? 0 : 1,
   }[l.method];
-  const d = l.result.diagnosis;
   l.remedy = {
     focus: d?.focus,
     advice: d?.advice,

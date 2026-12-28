@@ -300,23 +300,35 @@ function prompt(row) {
   return row && { question: row[0], choices: [...row[1]] };
 }
 export function diagnose(l, prev) {
-  const e = l.result.errors[0];
-  if (!e) return;
-  const focus = focusOf(l.method, e);
+  const groups = new Map();
+  for (const e of l.result.errors) {
+    const focus = focusOf(l.method, e);
+    if (!groups.has(focus)) groups.set(focus, []);
+    groups.get(focus).push(e);
+  }
+  const [primary, ...additional] = [...groups].map(([focus, errors]) =>
+    ({ ...diagnoseStep(l.method, focus, errors, prev), errorIndex: l.result.errors.indexOf(errors[0]) }));
+  // Keep the first step at the original location for saved single-step attempts.
+  if (additional.length) primary.additional = additional;
+  return primary;
+}
+
+function diagnoseStep(method, focus, errors, prev) {
+  const e = errors[0];
   const repeated = !!prev?.errors?.some(
     (x) =>
-      x.name === e.name ||
-      (l.method === "ll" &&
+      errors.some(y => x.name === y.name) ||
+      (method === "ll" &&
         x.name.startsWith("M[") &&
         (x.answer === "ε") === (e.answer === "ε") &&
         (x.answer === "×") === (e.answer === "×")),
   );
-  const probe = prompt(probes[l.method]?.[focus]);
+  const probe = prompt(probes[method]?.[focus]);
   return {
     cause: "待核实",
     probe,
     repeated,
-    field: e.name,
+    field: errors.map(x => x.name).join("、"),
     focus,
     advice: probe
       ? "先核对基础规则，再判断条件变化后的结果。"
@@ -333,7 +345,13 @@ function recommendation(d) {
     return d.conditionProof.why + " 请对比两题适用条件，再独立换题。";
   return "两道小测均答对。核对原题的读题与运算过程，再用独立新题检验。";
 }
-export function reviseDiagnosis(c, cause, choice, stage = "rule", attemptId) {
+export function diagnosisStep(root, step = 0) {
+  const d = step === 0 ? root : root?.additional?.[step - 1];
+  if (!Number.isInteger(step) || !d) throw Error("请从当前错题选择错步");
+  return d;
+}
+
+export function reviseDiagnosis(c, cause, choice, stage = "rule", attemptId, step = 0) {
   const l = c.lessons[c.active],
     r = l?.result;
   if (
@@ -352,7 +370,7 @@ export function reviseDiagnosis(c, cause, choice, stage = "rule", attemptId) {
     c.reserved?.includes(attempt.key)
   )
     throw Error("原记录已不可用");
-  const d = { ...r.diagnosis };
+  const d = { ...diagnosisStep(r.diagnosis, step) };
   if (choice === undefined) d.corrected = cause;
   else {
     const second = stage === "condition";
@@ -383,8 +401,10 @@ export function reviseDiagnosis(c, cause, choice, stage = "rule", attemptId) {
     }
   }
   d.advice = recommendation(d);
-  r.diagnosis = d;
-  attempt.diagnosis = d;
+  r.diagnosis = step === 0 ? d : {
+    ...r.diagnosis, additional: r.diagnosis.additional.with(step - 1, d),
+  };
+  attempt.diagnosis = r.diagnosis;
 }
 
 // Derive links from the visible history after source filtering. A later hold,
@@ -404,9 +424,9 @@ export function diagnosisHistory(history) {
     )
       continue;
     const key = a.source.revision + "|" + a.method;
-    const d = a.diagnosis;
     const b = next.get(key);
-    if (d?.proof && b && b.key !== a.key && b.at >= a.at) {
+    function validated(d) {
+      if (!d.proof) return d;
       const sameStep = b.errors.some((e) => focusOf(a.method, e) === d.focus);
       const validation = {
         attemptId: b.attemptId,
@@ -419,7 +439,13 @@ export function diagnosisHistory(history) {
         : validation.correct
           ? "新题已答对，请按计划间隔复测。"
           : "本步已通过，请针对新题的其他错步补习。";
-      result[i] = { ...a, diagnosis: { ...d, validation, advice } };
+      return { ...d, validation, advice };
+    }
+    if (a.diagnosis && b && b.key !== a.key && b.at >= a.at) {
+      const d = validated(a.diagnosis);
+      result[i] = { ...a, diagnosis: d.additional
+        ? { ...d, additional: d.additional.map(validated) }
+        : d };
     }
     if (
       a.independent &&
