@@ -470,6 +470,16 @@ function serial(work) {
   return next;
 }
 async function media(file, kind, mode, folder, i = 1) {
+  const edition = process.env.RADAR_PORTABLE;
+  if (edition && kind === "pdf") {
+    const { portablePDF } = await import("./portable-pdf.js");
+    return portablePDF(file, mode, folder, i, edition === "full"
+      ? img => media(img, "png", "parse", folder) : null);
+  }
+  if (edition === "lite") {
+    if (mode === "office") return { media: [], tables: [] };
+    throw Error("轻量版请上传文字版资料；图片识别或 ZIP 导入请使用完整版。");
+  }
   const { stdout } = await exec(
     py,
     ["-X", "utf8", "src/media.py", file, kind, mode, folder, String(i)],

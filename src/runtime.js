@@ -43,6 +43,6 @@ export function initialize() {
   const dev = process.argv.includes('--dev');
   if (dev) {
     for (const key of ['AI_ENDPOINT','AI_MODEL','AI_KEY','DEEPSEEK_API_KEY','VISION_MODEL']) delete process.env[key];
-  } else if (process.env.STUDY_TEST !== '1' && existsSync('.env')) process.loadEnvFile('.env');
+  } else if (!process.env.RADAR_PORTABLE && process.env.STUDY_TEST !== '1' && existsSync('.env')) process.loadEnvFile('.env');
   return config = runtime({root:fileURLToPath(new URL('../',import.meta.url)),cwd:process.cwd(),dev,env:process.env});
 }

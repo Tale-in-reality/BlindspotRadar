@@ -71,7 +71,7 @@ const studySchema = 14;
 const { dev, test, port, dir } = initialize();
 const host = "127.0.0.1:" + port;
 mkdirSync(join(dir, "files"), { recursive: true });
-initProvider(dir, dev || test ? "" : undefined);
+initProvider(dir, dev || test || process.env.RADAR_PORTABLE ? "" : undefined);
 const db = new DatabaseSync(join(dir, "study.sqlite"));
 db.exec(
   "CREATE TABLE IF NOT EXISTS courses(id TEXT PRIMARY KEY, updated INTEGER, content TEXT)",
@@ -915,6 +915,8 @@ const server = createServer(async (r, s) => {
         });
         return s.end(readFileSync("public/" + name));
       }
+      if (path === "/api/portable" && process.env.RADAR_PORTABLE)
+        return json({edition:process.env.RADAR_PORTABLE,instance:process.env.RADAR_INSTANCE});
       if (path === "/api/list")
         return json({
           ...(dev ? {development:true} : {}),

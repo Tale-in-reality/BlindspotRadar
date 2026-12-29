@@ -6,6 +6,7 @@ export function automaton(image) {
   return analyze(image, "src/automaton.py");
 }
 function analyze(image, script) {
+  if (process.env.RADAR_PORTABLE === "lite") throw Error("图片选区识别请使用完整版。");
   if (
     typeof image !== "string" ||
     !/^data:image\/png;base64,[a-z0-9+/=]+$/i.test(image)
