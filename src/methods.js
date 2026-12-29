@@ -1,6 +1,7 @@
 import { units, chooseUnit, unitLesson } from "./units.js";
 // Every scored exercise below is constructed together with its solution.
-export const methods = {
+import { structuredMethods, structuredMethod } from "./structured-practice.js";
+export const templateMethods = {
   ...Object.fromEntries(Object.entries(units).map(([key,u]) =>
     [key,[u.title,'应用',key==='lrStep'?25:20,u.steps[0]]])),
   cacheRole: [
@@ -87,10 +88,11 @@ export const methods = {
     "取需求量相对变化率的绝对值，除以价格相对变化率的绝对值。",
   ],
 };
+export const methods = { ...templateMethods, ...structuredMethods };
 export function detect(text) {
   const t = text.normalize("NFKC");
   if (unsupported(t)) return null;
-  const skill = chooseUnit(t);
+  const skill = structuredMethod(text) || chooseUnit(t);
   if (skill) return skill;
   // A parser stack is not a prompt to drill generic push/pop operations.
   if (/(?:^|[^a-z])(?:LA|S)?LR\s*(?:\(\s*[01k]\s*\))?\s*分析/i.test(t)) return null;

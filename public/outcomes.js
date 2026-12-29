@@ -1,3 +1,31 @@
+// 导读只读服务端复核过的摘要，不从历史快照、计划或自报成绩补算。
+function learningEvidence(c) {
+  const stats = c?.outcomes;
+  if (!stats) return "";
+  const metric = (label, m) => `<li><strong>${label}</strong>　${m?.total
+    ? `独立通过 ${h(m.passed)} / ${h(m.total)} 题` : "暂无证据"}</li>`;
+  const records = stats.evidence || [];
+  const focus = records.find(e => e.step) || records.find(e => e.due) ||
+    records.find(e => ["受助答对", "猜对", "低把握答对", "订正", "重练", "证据不足"].includes(e.state)) ||
+    records.find(e => e.state === "原文回忆") || records.find(e => !e.retest) || records[0];
+  const next = focus ? `${h(focus.title)} · ${h(focus.state)}。${focus.step ? `先检查「${h(focus.step)}」。` : ""}${h(focus.action)}` :
+    "先选一节读例题，合上讲义，说出已知条件和第一步。有未见题时再独立做一道。";
+  const counts = Object.entries({ recall: "原文回忆", helped: "受助答对", guessed: "猜对", unsure: "低把握答对", wrong: "新题答错" })
+    .filter(([key]) => stats.practice?.[key] > 0)
+    .map(([key, label]) => `${label} ${h(stats.practice[key])} 次`);
+  const pending = [stats.due ? `已到期 ${h(stats.due)} 项` : "", stats.waiting ? `未满 24 小时 ${h(stats.waiting)} 项` : ""].filter(Boolean);
+  return `<section class="box learning-evidence"><small>当前应考范围 · 本机练习</small>
+    <h2>我能独立做到哪一步？</h2>
+    <p class="sp-next"><strong>下一步</strong>　${next}</p>
+    <ul>${metric("独立做同类新题", stats.first)}
+      ${metric("隔 24 小时再做新题（复测）", stats.delayed)}
+      ${metric("关键条件变了还能做（迁移）", stats.transfer)}</ul>
+    ${counts.length ? `<p>${counts.join(" · ")}。这些记录不算独立通过。</p>` : ""}
+    ${pending.length ? `<p>待复测：${pending.join(" · ")}。满 24 小时后再打开另一道题。</p>` : ""}
+    <small>后两项也计入新题，不能相加。只换数字不算迁移。暂无证据不等于答错。</small>
+  </section>`;
+}
+
 function outcomesView(stats) {
   if (!stats) return "";
   const line = (label, m) => `<p><strong>${label}</strong> · ${m.total

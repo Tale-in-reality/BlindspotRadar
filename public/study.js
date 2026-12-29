@@ -43,10 +43,10 @@ function nextStep(inPlan = false) {
   function card(title, note, control) {
     return `<section class="hero course-intro"><div><small>${plan ? "突击计划 · 剩余 " + exam.budget + " 分钟" : "课程导读 · " + c.groups.length + " 组资料"}</small>
       <h2>${h(title)}</h2><p>${h(note)}</p>${control}
-      ${exam ? `<p class="target-note">${when(exam.exam)} 考试 · ${target?.required == null ? "卷面目标待核对" : `卷面目标 ${target.required} 分`} · ${target?.reachable === false ? "目标不可达" : "实际缺口需通过模考核对"}</p>` : ""}
+      ${exam ? `<p class="target-note">${when(exam.exam)} 考试 · ${target?.required == null ? "卷面目标待核对" : `卷面目标 ${target.required} 分`} · ${target?.reachable === false ? "目标不可达" : "按独立换题和复测查缺补漏，非预测分"}</p>` : ""}
       </div><div class="course-score"><strong>${done}<span> / ${all}</span></strong><em>曾独立答对的考点</em></div></section>`;
   }
-  if (lesson && lesson.stage !== "result")
+  if (lesson && lesson.stage !== "result" && (!plan || lesson.stage === "paused" || lesson.resume || lessonTask()))
     return card(`继续「${lesson.concept}」`, "上次的学习位置已保留。", btn("继续上次学习 →", "learn"));
   const task = nextTask();
   if (plan && !task) {
@@ -59,6 +59,8 @@ function nextStep(inPlan = false) {
     if (waiting) return card("等待复测", `${waiting.title} · ${when(waiting.ready)} 后可开始`, btn("查看盲区", "radar", "", "ghost"));
     if (plan.tasks.some(t => t.locked)) return card("任务尚未解锁", "请核对必要前置和延期原因。", edit);
     if (plan.deferred.length) return card("当前没有可立即开始的计划任务", "请核对延期原因、剩余预算和每天可用时段。", edit);
+    if(plan.strategy?.skipped?.some(t=>t.referenceOnly) && !c.completed?.length && !done)
+      return card("暂无可排的学习内容", "选中的资料可能是标题或课程安排。请补充正文或指定重点，不代表已经掌握。", btn("核对资料与范围", "scope"));
     return card("本轮任务已完成", "可以到盲区复习查看后续安排。", btn("查看盲区", "radar"));
   }
   const status = t => c.basis?.rows[t.id]?.teacher?.status;
@@ -67,13 +69,20 @@ function nextStep(inPlan = false) {
     .sort((a,b) => Number(status(b) === "明确重点") - Number(status(a) === "明确重点")));
   if (!top) return card("暂无应考考点", "请核对范围与老师清单。", btn("查看考点地图", "map"));
   const control = top.missing ? btn("核对缺少的前置", "map")
+    : repeatTask(task) ? btn("重练旧题", "train", task.page)
     : task?.extra ? btn("换题练习", "train", task.page)
     : task?.review ? scheduledReview(task)
     : btn(task ? "开始任务 →" : "开始第一节 →", "startTask", task?.page ?? top.page);
-  return card(`从「${top.name}」开始`, `${task?.reason || top.reason} · 预计 ${task?.minutes || top.minutes} 分钟`, control);
+  const purpose = !task || !exam?.level ? task?.reason||top.reason : task.review || task.extra ?
+    task.reason : !task.canPractice ? "读完原文，合上资料复述要点" :
+    task.prep ? `先用 ${task.prep} 分钟补基础，再看示范、独立做题` : "先看示范，再合上讲义独立做题";
+  return card(`从「${top.name}」开始`, `${purpose} · 预计 ${task?.minutes || top.minutes} 分钟`, control);
 }
 function bridgeNote(t) {
   return t.bridge ? `<p>补课 ${t.bridge.minutes} 分钟 · ${h(t.bridge.text)}</p>${ref(c.pages[t.bridge.page])}` : "";
+}
+function repeatTask(t) {
+  return t?.canPractice && t.practiceCount === 0 && !t.repair;
 }
 function scheduledReview(task) {
   if (task.repair) return btn(task.repair.full || task.repair.whole ? "独立完成完整新题" : "补习模考错步", "lab:repair", task.page);
@@ -215,7 +224,7 @@ function strategyView(s) {
   return `<section class="box study"><h3>${goal}${target.reachable === false ? " · 总评目标不可达" : ""}</h3>
     <p>${h(target.basis)}${target.required == null ? "。暂按保底策略安排练习。" : ""}</p>
     <p>时段内可用 ${s.capacity} 分钟 · 计划练习 ${s.practiceCount} 题次（含复测） · ${calibration.samples ? `最近 ${calibration.samples} 次实耗校准 × ${calibration.factor}，不缩短必要推导` : "暂无实耗样本，按基础时长安排"}</p>
-    <p>模考已考 ${mock.completed} 场 · 本次预留 ${mock.scheduled} 场${mock.scheduled ? ` × ${mock.minutes} 分钟` : ""}。${h(mock.reason)}。</p>
+    ${mock.minutes || mock.completed ? `<p>模考已考 ${mock.completed} 场 · 本次预留 ${mock.scheduled} 场${mock.scheduled ? ` × ${mock.minutes} 分钟` : ""}。${h(mock.reason)}。</p>` : "<p>默认不安排模考。先学方法，再独立换题，隔天复测。</p>"}
     <p>${h(s.rationale || "")}</p>
     ${s.skipped?.length ? `<h3>跳过重学的依据</h3>${s.skipped.map(x => `<p>${h(x.title)} · ${h(x.why)}</p>`).join("")}` : ""}
     <h3>证据覆盖 · ${coverage.topics.total} 个考点</h3><p>${line(coverage.topics, "项")}</p>
@@ -231,13 +240,13 @@ function taskRow(t) {
     <div><h3>${rankBadge(t)}${h(t.title)}</h3>
     ${t.depth ? `<b>${h(t.tier)} · ${h(t.depth)}</b>` : ""}
     <p>${h(t.reason)}</p>${t.focus?compactReading(t.focus.pages):""}${bridgeNote(t)}<em>${t.minutes} 分钟 · ${h(t.finish)}</em></div>
-    <div>${t.locked ? `<p>暂未解锁 · 先完成 ${h(t.waitFor)}</p>${t.canPractice && !t.extra ? btn("仅试做，不完成计划任务", "startTask", t.page, "ghost") : ""}` : t.extra ? btn("换题练习", "train", t.page) : t.review ? scheduledReview(t) : starter(t)}
+    <div>${t.locked ? `<p>暂未解锁 · 先完成 ${h(t.waitFor)}</p>${t.canPractice && !t.extra ? btn("仅试做，不完成计划任务", "startTask", t.page, "ghost") : ""}` : repeatTask(t) ? btn("重练旧题", "train", t.page) : t.extra ? btn("换题练习", "train", t.page) : t.review ? scheduledReview(t) : starter(t)}
     ${t.locked || t.canPractice ? "" : btn("已复述", "finish", t.topic, "link")}</div></li>`;
 }
 function planView() {
   const settings = c.exam || {
     exam: Date.now() + 3 * 86400000,
-    goal: 75,
+    goal: 60,
     daily: 300,
     budget: 240,
     start: 480,
@@ -252,12 +261,13 @@ function planView() {
     <form id="schedule"><div class="fields">
       <label>考试时间<input required type="datetime-local" name="exam" value="${inputDate(settings.exam)}"></label>
       <label>今年卷面满分（选填）<input type="number" min="1" max="10000" name="paperMax" placeholder="${c.basis?.scale ? `往年参考 ${c.basis.scale}` : "暂无整卷依据"}" value="${settings.paperMax ?? ""}"></label>
+      <label>学习方式<select name="level"><option value="">自由复习</option>${levelOptions(settings.level)}</select></label>
       <label>目标类型<select name="goalType"><option value="paper">卷面</option><option value="overall" ${settings.goalType === "overall" ? "selected" : ""}>总评</option></select></label>
       <label>目标分（百分制）<input type="number" required min="1" max="100" name="goal" list="scoreOptions" value="${settings.goal}"><datalist id="scoreOptions">${[60,75,85,90].map(n => `<option value="${n}"></option>`).join("")}</datalist></label>
       <label>平时分（百分制，总评用）<input type="number" min="0" max="100" step="0.01" name="coursework" placeholder="未知留空" value="${settings.coursework ?? ""}"></label>
       <label>卷面权重（%，总评用）<input type="number" min="0" max="100" step="0.01" name="examWeight" placeholder="例如 60" value="${settings.examWeight ?? ""}"></label>
       <label>卷面最低线（可选）<input type="number" min="0" max="100" step="0.01" name="paperMinimum" value="${settings.paperMinimum ?? ""}"></label>
-      <label>每场模考分钟（0 不安排）<input type="number" required min="0" max="180" name="mockMinutes" value="${settings.mockMinutes ?? 60}"></label>
+      <label>可选模考 · 每场分钟（0 不安排）<input type="number" required min="0" max="180" name="mockMinutes" value="${settings.mockMinutes ?? 0}"></label>
       <label>剩余总分钟<input type="number" required min="0" max="100000" name="budget" value="${settings.budget}"></label>
       <label>本课每日上限（分钟）<input type="number" required min="1" max="1440" name="daily" value="${settings.daily}"></label>
       <label>全课程每日共享上限（分钟）<input type="number" min="1" max="1440" name="sharedDaily" placeholder="留空不限制" value="${c.sharedDaily ?? ""}"></label>
@@ -344,6 +354,7 @@ function radarView() {
 }
 function planConfig(f) {
   return {
+    ...(f.get("level")?{level:f.get("level")}:{}),
     focus:f.has("focus"),
     exam: new Date(f.get("exam")).getTime(),
     budget: +f.get("budget"),

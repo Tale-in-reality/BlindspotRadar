@@ -5,7 +5,7 @@ export function frontEndSkill(text) {
   const matches = [];
   if (/词法分析/.test(t) && /语法分析/.test(t) && /语义分析/.test(t) && /错误|出错|检查|编译阶段|编译过程/.test(t))
     matches.push('frontCheck');
-  else if (/词法分析/.test(t) && /单词|标识符|词素|词法单元/.test(t) && !/自动机|正规式|正则|NFA|DFA|语义分析/i.test(t))
+  else if (/词法分析/.test(t) && /单词|标识符|词素|词法单元/.test(t) && !/自动机|正规(?:表达)?式|正则|NFA|DFA|语义分析/i.test(t))
     matches.push('lexicalScan');
   if (/符号串/.test(t) && /连接|联结|拼接|次幂|空串|字母表/.test(t) && !/集合|连接积|语言的乘积|自动机|产生式/.test(t))
     matches.push('wordJoin');

@@ -1,6 +1,8 @@
 import { grade } from "./learn.js";
 import { isolation } from "./papers.js";
-import { availableLesson, hash, questionKey } from "./questions.js";
+import { availableLesson, hash, questionKey, teachingLesson } from "./questions.js";
+import { pendingReview } from "./scope.js";
+import { exclusions } from "./teacher.js";
 import { revision, roleOf, topicInfo } from "./topics.js";
 
 const day = 86400000;
@@ -74,16 +76,39 @@ export function evidenceFor(a, prev, earlier = []) {
   return result(change ? "迁移通过" : "新题独立通过", "待复测：至少 24 小时后再打开一道新题。");
 }
 
-// Only eligible local exercises are checked. Never regrade legacy/model answers
-// with a new rubric, or let removing an old source create a new first attempt.
-export function eligible(c, a, p, now, simulated = false) {
-  if (!p?.on || p.unverified || a.verified !== true || a.simulated !== simulated || a.unseenAtStart !== true || a.repeat ||
-      a.stale || a.invalidated || a.needsReview || a.pendingReview || a.valid === false ||
+function currentRecord(record) {
+  return record && !record.stale && !record.invalidated && !record.needsReview &&
+    !record.pendingReview && record.valid !== false;
+}
+
+// Scope for the two exam-facing views. Do not remove excluded pages from the
+// course map, or feed this filter back into teacher signature verification.
+export function evidencePages(c, blocked) {
+  const pages = new Map();
+  if (!c.groups?.length) return pages;
+  const omitted = exclusions(c).pages;
+  const files = new Map(c.files.filter(f => currentRecord(f) && !f.hold && !f.holdoutSource &&
+    !f.failed && !f.duplicate && !f.overlap && roleOf(f) !== "答案").map(f => [f.id, f]));
+  for (const p of c.pages) {
+    const f = files.get(p.file);
+    if (!f || !p.on || p.unverified || !currentRecord(p) || omitted.has(p.id) ||
+        !p.text?.trim() || blocked(p.text)) continue;
+    const row = f.results?.[p.partIndex];
+    if (row && (!currentRecord(row) || pendingReview(row))) continue;
+    pages.set(revision(p), p);
+  }
+  return pages;
+}
+
+// Recheck recall and corrections against their own local rubric, without
+// admitting them to the unseen-question denominator.
+function checkedQuestion(c, a, p, now, simulated, practiceFilter) {
+  if (!p?.on || p.unverified || a.verified !== true || a.simulated !== simulated || !currentRecord(a) ||
       a.source?.revision !== revision(p) || a.source.file !== p.file || c.reserved?.includes(a.key) ||
-      a.graderVersion !== 1 || a.method === "recall" || !a.attemptId ||
-      !Number.isFinite(a.started) || !Number.isFinite(a.at) || a.started > a.at || a.at > now ||
+      a.graderVersion !== 1 || !a.attemptId || !Number.isFinite(a.started) || a.started < 0 ||
+      !Number.isFinite(a.at) || a.started > a.at || a.at > now ||
       a.topic !== topicInfo(c, p).id || !Array.isArray(a.errors) || !Array.isArray(a.answers)) return;
-  const lesson = availableLesson(c, p);
+  const lesson = practiceFilter ? teachingLesson(c, p, practiceFilter) : availableLesson(c, p);
   if (!lesson || lesson.method !== a.method) return;
   const q = lesson.questions.find(q => questionKey(q) === a.key);
   if (!q || q.prompt !== a.prompt || questionVersion(q) !== a.questionVersion) return;
@@ -95,10 +120,15 @@ export function eligible(c, a, p, now, simulated = false) {
   }
 }
 
+export function eligible(c, a, p, now, simulated = false) {
+  if (a.unseenAtStart !== true || a.repeat || a.method === "recall") return;
+  return checkedQuestion(c, a, p, now, simulated);
+}
+
 // Replay in submission order, before filtering the topic list: an excluded
 // attempt still marks its question seen and interrupts the previous baseline.
 export function* reviewHistory(c, pages, now, { blocked = isolation(c.files), includeSimulated = false } = {}) {
-  const previous = new Map(), seen = new Set();
+  const previous = new Map(), seen = new Set(), submissions = new Set();
   // Simulations replay in the learning flow only. Keep them out of the
   // formal view, including its pending deadlines and transfer history.
   const earlier = [];
@@ -111,7 +141,9 @@ export function* reviewHistory(c, pages, now, { blocked = isolation(c.files), in
     const prev = previous.get(group);
     previous.delete(group);
     const p = pages.get(a.source?.revision);
-    if (!p || c.reserved?.includes(key) || blocked(JSON.stringify(a))) {
+    const duplicate = a.attemptId && submissions.has(a.attemptId);
+    if (a.attemptId) submissions.add(a.attemptId);
+    if ((!includeSimulated && duplicate) || !p || c.reserved?.includes(key) || blocked(JSON.stringify(a))) {
       earlier.push(a);
       yield { group, attempt: a };
       continue;
@@ -161,39 +193,69 @@ export function practiceGaps(c, now, blocked) {
 
 export function learningOutcomes(c, now = Date.now()) {
   const first = metric(), transfer = metric(), delayed = metric();
-  const files = new Map(c.files.filter(f => !f.hold && !f.failed && !f.duplicate && !f.overlap &&
-    roleOf(f) !== "答案").map(f => [f.id, f]));
-  const pages = new Map(), latest = new Map();
   const blocked = isolation(c.files);
-  if (c.groups?.length) for (const p of c.pages) {
-    if (!p.on || p.unverified || !files.has(p.file)) continue;
-    pages.set(revision(p), p);
+  const pages = evidencePages(c, blocked), latest = new Map();
+  const practice = { recall: 0, helped: 0, guessed: 0, unsure: 0, wrong: 0 };
+  for (const p of pages.values()) {
     const l = c.lessons?.[p.id];
-    if (!l || !l.method || blocked(l.concept || "")) continue;
-    const group = `${topicInfo(c, p).id}:${l.method}`;
+    if (!currentRecord(l) || !l.method || blocked(l.concept || "")) continue;
+    const topic = topicInfo(c, p);
+    if (l.method !== topic.method && l.method !== "recall") continue;
+    const group = `${topic.id}:${l.method}`;
     if (l.openedAt || !latest.has(group)) latest.set(group, {
       title: l.concept, state: l.openedAt ? "已读，理解待验" : "未接触",
-      action: "阅读和自检不算独立通过，请完成一道未见题。",
+      action: l.method === "recall" ? "先合上讲义复述原文，再找一道有解法可核对的应用题。" :
+        "先读例题，合上讲义写出第一步，再独立做一道未见题。",
     });
   }
-  const pending = new Map();
+  const pending = new Map(), practiced = new Map();
+  const seen = new Set([...(c.seen || []), ...(c.history || []).map(a => a.key || (a.prompt && questionKey(a)))]);
   let due = 0, waiting = 0;
-  for (const { group, attempt: a, valid, pass, evidence } of reviewHistory(c, pages, now, { blocked })) {
+  for (const { group, attempt: a, valid, pass, evidence, question } of reviewHistory(c, pages, now, { blocked })) {
     pending.delete(group);
-    if (evidence) latest.set(group, { title: a.title, ...evidence });
+    if (!evidence || !currentRecord(a)) continue;
+    const p = pages.get(a.source.revision);
+    const practiceOnly = !valid && (a.method === "recall" || a.repeat || a.unseenAtStart === false);
+    if (practiceOnly && !checkedQuestion(c, a, p, now, false, blocked)) continue;
+    const title = topicInfo({}, p).name;
+    const entry = { title, ...evidence };
+    if (valid && a.errors.length) entry.step = question.fields.find(f => f === a.errors[0].name);
+    if (!blocked(JSON.stringify(entry))) {
+      latest.set(group, entry);
+      if (a.method !== "recall" && (valid || practiceOnly)) practiced.set(group, p);
+    }
+    if (practiceOnly && a.method === "recall") practice.recall++;
     if (!valid) continue;
+    if (a.errors.length) practice.wrong++;
+    else if (evidence.state === "受助答对") practice.helped++;
+    else if (evidence.state === "猜对") practice.guessed++;
+    else if (evidence.state === "低把握答对") practice.unsure++;
     count(first, pass);
     if (evidence.change) count(transfer, pass);
     if (evidence.retest) count(delayed, pass);
     if (pass && !evidence.retest) pending.set(group, a.at + day);
   }
-  for (const deadline of pending.values()) {
-    if (now >= deadline) due++;
-    else waiting++;
+  for (const [group, deadline] of pending) {
+    if (now >= deadline) {
+      due++;
+      const entry = latest.get(group);
+      if (entry) {
+        entry.due = true;
+        entry.action = "复测已到期，合上讲义，换一道同类新题独立做。";
+      }
+    } else waiting++;
+  }
+  for (const [group, p] of practiced) {
+    const entry = latest.get(group);
+    if (entry.state === "复测通过") continue;
+    const lesson = availableLesson(c, p);
+    if (!lesson?.questions.some(q => !seen.has(questionKey(q)) && !c.exposures?.[questionKey(q)] && !blocked(JSON.stringify(q)))) {
+      entry.action = "本节暂无未见题。先对照例题核对第一步，再补充同类新题；重做原题不算复测。";
+    }
   }
   const excluded = (c.history?.length || 0) - first.total;
   const results = (c.examResults || []).filter(r => !blocked(JSON.stringify(r)));
-  return { first, transfer, delayed, excluded, due, waiting, results, evidence: [...latest.values()] };
+  return { first, transfer, delayed, excluded, due, waiting, results, practice, evidence: [...latest.values()] };
 }
 
 function points(value) {

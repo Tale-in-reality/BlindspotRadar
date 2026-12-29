@@ -1,0 +1,482 @@
+/* Learning surfaces share the original ink, paper and radar accent. */
+:root {
+  --pine: #123f35;
+  --mint: #d5fa91;
+  --rule: #dce5df;
+}
+header {
+  padding: 12px 20px;
+}
+#utilities button:not([data-act="new"]),
+#utilities a {
+  background: none;
+  color: #265c4c;
+  font-size: 14px;
+  padding: 8px 5px;
+  text-decoration: none;
+}
+#utilities select {
+  width: clamp(150px, 19vw, 260px);
+}
+#nav {
+  margin: 14px auto 0;
+}
+#nav nav {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+  padding: 5px;
+  border: 1px solid var(--rule);
+  border-radius: 15px;
+  background: #fff;
+}
+#nav button {
+  font-size: 15px;
+  padding: 10px 0;
+  min-width: 0;
+}
+#nav nav button:first-child {
+  grid-column: auto;
+}
+#nav button.selected {
+  background: var(--pine) !important;
+  color: #fff;
+}
+#moreTools:not(:empty) {
+  margin: 20px auto 48px;
+  width: min(940px, 94%);
+}
+.tool-links,
+.class-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tool-links {
+  padding: 20px 0;
+  border-top: 1px solid var(--rule);
+}
+.tool-links strong {
+  width: 100%;
+  font-size: 14px;
+}
+.tool-links button,
+.class-links button {
+  padding: 6px 8px;
+  font-size: 14px;
+}
+.class-links {
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.class-links + .box {
+  margin-top: 8px;
+}
+.setupSteps {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  padding: 0 0 21px;
+  margin: 0 0 22px;
+  border-bottom: 1px solid var(--rule);
+  gap: 16px;
+}
+.setupSteps li {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  color: #62756e;
+}
+.setupSteps li:not(:last-child)::after {
+  content: "";
+  width: clamp(18px, 4vw, 70px);
+  background: var(--rule);
+  height: 1px;
+  margin-left: 8px;
+}
+.setupSteps b,
+.route-line > span {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #edf4ee;
+  color: #30604d;
+  font-variant-numeric: tabular-nums;
+}
+.setupSteps .here {
+  color: #164837;
+  font-weight: bold;
+}
+.here b,
+.route-list .row + .route-line > span {
+  background: var(--pine);
+  color: var(--mint);
+}
+.setup {
+  border-block: 1px solid var(--rule);
+  padding: 20px 0;
+  margin: 18px 0;
+}
+#confirm .setup {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0;
+}
+.setup .pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+}
+.setup select,
+.setup input {
+  margin: 6px 0 0;
+  width: 100%;
+  min-width: 0;
+}
+.setup label {
+  margin: 0;
+  min-width: 0;
+}
+.setup .timing {
+  margin-top: 14px;
+}
+.time-preview {
+  font-size: 14px;
+  color: #205940;
+}
+.chapter-group {
+  border-top: 1px solid var(--rule);
+  padding: 8px 0;
+}
+.chapter-group label {
+  margin: 8px 0;
+}
+.chapter-group .chapter-n {
+  color: #546d61;
+  margin-left: 8px;
+  font-weight: 400;
+}
+#confirm .sticky {
+  z-index: 1;
+}
+#confirm .parts[hidden] {
+  display: none;
+}
+.route-list {
+  padding: 24px 30px;
+}
+.route-list h2 {
+  font-size: 21px;
+  margin: 5px 0 12px;
+}
+.route-list .route-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 17px;
+  padding: 15px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.route-line small {
+  display: block;
+  color: #576f67;
+  font-weight: 400;
+  margin-top: 4px;
+}
+.route-line b:last-child {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.explain {
+  border-left: 3px solid #85b680;
+  padding: 3px 12px;
+  font-size: 14px;
+}
+.entry {
+  margin: 22px 0;
+  background: #f2f7e7;
+  border-radius: 16px;
+  padding: 22px;
+  border-left: 4px solid #7ba759;
+}
+.entry h3 {
+  line-height: 1.6;
+  margin: 14px 0;
+}
+.entry .row {
+  justify-content: flex-start;
+}
+.entry .row button {
+  min-height: 44px;
+}
+#readDone input {
+  width: 115px;
+}
+.route-action {
+  background: var(--pine);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-radius: 14px;
+  padding: 14px 18px;
+  margin-top: 18px;
+}
+.route-action button {
+  background: var(--mint);
+  color: var(--pine);
+  min-width: 136px;
+}
+.mistake {
+  display: block;
+  color: #894219;
+  border-left: 3px solid #bf7e4c;
+  padding-left: 10px;
+}
+@media (max-width: 690px) {
+  header {
+    padding: 8px 3%;
+  }
+  header > .row {
+    gap: 5px;
+  }
+  header strong {
+    font-size: 16px;
+  }
+  header strong i {
+    width: 23px;
+    height: 23px;
+  }
+  #utilities {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 3px;
+  }
+  #utilities button:not([data-act="new"]),
+  #utilities a {
+    font-size: 12px;
+    text-align: center;
+    padding: 5px 0;
+  }
+  #utilities select {
+    width: 100%;
+    grid-column: span 2;
+    min-width: 0;
+    padding: 6px;
+    font-size: 14px;
+  }
+  #utilities [data-act="new"] {
+    padding: 7px 2px;
+    font-size: 13px;
+  }
+  #nav {
+    margin-top: 8px;
+  }
+  #nav nav {
+    gap: 0;
+    padding: 3px;
+    border-radius: 12px;
+  }
+  #nav button {
+    font-size: clamp(12px, 3.33vw, 14px);
+    padding: 11px 0;
+  }
+  #main {
+    margin-top: 8px;
+    margin-bottom: 20px;
+  }
+  #main > .box,
+  #main > .hero {
+    margin: 10px 0;
+    border-radius: 17px;
+  }
+  .class-links button {
+    font-size: 13px;
+    padding: 7px 2px;
+  }
+  .setupSteps {
+    gap: 6px;
+    justify-content: space-between;
+  }
+  .setupSteps li {
+    gap: 4px;
+    font-size: 12px;
+  }
+  .setupSteps li:not(:last-child)::after {
+    display: none;
+  }
+  .setupSteps b {
+    height: 20px;
+    width: 20px;
+  }
+  .setup .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #main input:not([type="checkbox"]),
+  #main select {
+    font-size: 16px;
+    min-width: 0;
+  }
+  #main input[type="datetime-local"] {
+    appearance: none;
+    min-height: 49px;
+  }
+  .route-list .route-line {
+    gap: 9px;
+    font-size: 14px;
+  }
+  .route-line small {
+    font-size: 12px;
+  }
+  .entry {
+    padding: 14px;
+    margin: 14px 0;
+  }
+  .route-action {
+    font-size: 13px;
+    padding: 10px;
+    box-shadow: 0 6px 18px #133f3521;
+  }
+  .route-action button {
+    min-width: 105px;
+    max-width: 60%;
+    padding: 11px 8px;
+  }
+  .route-action span {
+    max-width: 50%;
+  }
+  #answer .cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #answer .practice-actions > button {
+    width: 100%;
+    min-height: 46px;
+  }
+  #coach .coach-modes button {
+    min-height: 40px;
+  }
+  .box,
+  .pair,
+  .cols,
+  form,
+  article,
+  details,
+  fieldset {
+    min-width: 0;
+  }
+  #worked {
+    scroll-margin-top: 12px;
+  }
+  #main :is(input, select, button, summary) {
+    scroll-margin-bottom: 92px;
+  }
+}
+#nav nav button {
+  min-height: 44px;
+}
+#nav nav {
+  width: 100%;
+}
+.lesson-steps {
+  list-style: none;
+  display: flex;
+  gap: 6px;
+  padding: 0;
+  margin: 0 0 22px;
+}
+.lesson-steps li {
+  flex: 1 1 auto;
+  display: block;
+  border-bottom: 3px solid #dce6de;
+  color: #526b60;
+  padding: 0 0 9px;
+  font-size: 14px;
+  text-align: center;
+  margin: 0;
+}
+.lesson-steps [aria-current] {
+  border-color: #17604b;
+  color: #124938;
+  font-weight: 700;
+}
+.review-settings {
+  margin: 0 0 18px;
+  padding: 14px 18px;
+  border: 1px solid var(--rule);
+  border-radius: 13px;
+}
+.review-settings .setup {
+  margin: 14px 0 0;
+  padding: 0;
+  border: none;
+}
+.review-settings span {
+  font-weight: 400;
+  margin-left: 12px;
+  font-size: 14px;
+  color: #23634e;
+}
+.more-rehearsal {
+  margin: 22px 0;
+}
+.cue {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+.cue button {
+  padding: 8px 10px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+#guidedPanel,
+#worked {
+  scroll-margin: 16px;
+}
+@media (max-width: 690px) {
+  .review-settings span {
+    display: block;
+    margin: 4px 0 0;
+  }
+  .lesson-steps li {
+    font-size: 13px;
+  }
+  .class-links button,
+  .cue button,
+  .tool-links button {
+    min-height: 42px;
+  }
+  #main .route-action button {
+    min-height: 46px;
+  }
+  #main .setupSteps {
+    margin-bottom: 14px;
+    padding-bottom: 14px;
+  }
+  #main .route-list .row > button {
+    padding: 9px 12px;
+  }
+  #main .course-intro {
+    padding: 22px 19px;
+    gap: 12px;
+  }
+  #main .course-intro h2 {
+    margin: 7px 0 10px;
+  }
+  #main .course-intro p {
+    margin: 9px 0 13px;
+  }
+  #main .course-intro .target-note {
+    margin-bottom: 0;
+  }
+  #main .entry button {
+    min-height: 44px;
+  }
+}

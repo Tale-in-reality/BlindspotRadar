@@ -1,6 +1,6 @@
-import { coaching } from "./coaching.js";
-import { detect, methods } from "./methods.js";
-import { availableLesson } from "./questions.js";
+import { cardFor } from "./coaching.js";
+import { methods } from "./methods.js";
+import { availableLesson, practiceMethod } from "./questions.js";
 import { roleOf } from "./topics.js";
 import { isolation } from "./papers.js";
 
@@ -25,7 +25,7 @@ export function manual(c) {
   for (const p of c.pages) {
     const f = files.get(p.file);
     if (!p.on || p.unverified || !f || blocked(p.text)) continue;
-    const key = detect(p.text);
+    const key = practiceMethod(c, p);
     if (!key) continue;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(p);
@@ -34,10 +34,10 @@ export function manual(c) {
   const included = new Set();
   for (const [key, pages] of groups) {
     const [name, ability, , first] = methods[key];
-    const card = coaching[key];
     const lesson = availableLesson(c, pages[0]);
     if (!lesson) continue;
     const ex = lesson.example;
+    const card = cardFor(key, ex);
     const refs = pages.map((p) => {
       const position = Number.isInteger(p.page)
         ? " · 第 " + p.page + " 页"

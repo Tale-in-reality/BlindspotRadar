@@ -1,9 +1,35 @@
 import { detect, lessonFor, unsupported } from "./methods.js";
+import { structuredMethods, structuredLesson, gradeStructured } from "./structured-practice.js";
 export const lines = (t) =>
   t
     .split(/[\n。！？；]+/)
     .map((s) => s.trim())
     .filter(Boolean);
+
+// Only form recall questions from substantive sentences. Keep original
+// text in the source viewer, including headings, credits and references.
+const administration = /^(?:学习形式|课时安排|课程安排|学时安排|学习安排|教学日历|课程资料|课程说明|参考书目?|参考文献|推荐阅读|课程考核|考核方式|课程主要内容|教学目标|先修课程|前导课程|培养学生具备|泛雅平台|课程目录|课程简介|授课信息|主讲教师|课程大纲|联系方式|课程表|课程要求)/;
+export function readingCaution(text) {
+  const parts=lines(text);
+  const first=(parts[0]||"").replace(/^[#*\s]+/,"");
+  if(/重点|必考|例题|已知|求出|指的是|是指|定义为|(?:^|[。，：\s])(?:求解|证明)/.test(text))return;
+  if(administration.test(first) || (text.length<180 && /(?:19|20)\d\d.{0,12}(?:学期|学年)/.test(text)))
+    return "疑似课务或参考资料";
+  if(text.length<95 && /^(?:第\s*[0-9一二三四五六七八九十百]+\s*[章讲节篇]|chapter\s*\d+|目录|内容提要)/i.test(first)
+    && parts.slice(1).every(p=>p.length<=4) && !/[，；。？:=：]|是|用于|定义|包括/.test(text))
+    return "疑似章节标题";
+  if (parts.length>=5 && parts.filter(s=>/^(?:[12]\d{3}\s+)?[A-Z][a-z]+(?:\s[A-Z][a-z.]+){1,4}$/.test(s)).length>=parts.length*.65)
+    return "疑似名单页";
+}
+export function teachingLines(text) {
+  if(readingCaution(text))return [];
+  return lines(text).filter(s=>!/@|https?:|www\.|(?:主讲|任课|授课)(?:人|老师|教师)|联系方式|电子邮件|邮箱|联系电话|ISBN|出版社|版权所有|copyright/i.test(s))
+    .map(s=>s.replace(/^[#*\s]+/,"").replace(/^(?:第\s*[0-9一二三四五六七八九十百]+\s*[章讲节篇]|chapter\s*\d+|\d+(?:\.\d+)+\s+)\s*[:：、]?\s*/i,"").trim())
+    .filter(s=>s.length>=6 && s.length<=400 &&
+      !/^(?:课程)?(?:目录|参考书|参考文献|参考资料|教材信息|课程安排|教学日历|课程考核|内容提要|学时安排|主讲|作者[：:]|第\s*\d+\s*页)/.test(s) &&
+      !/^(?:[\d.、\s]+|[a-z ]+\d+|[一二三四五六七八九十]+、.{1,10})$/i.test(s) &&
+      (s.length>=12 || /是|指|定义|叫|称|用于|包括|需要|为|当|若|每|表示.{2,}|[:：=→]/.test(s)));
+}
 function topic(p) {
   let a = lines(p.text)
     .map((s) =>
@@ -20,7 +46,7 @@ export function guide(pages) {
       let byId = new Map(ps.map((p) => [p.id, p]));
       let cards = ps
         .map((p) => {
-          let score = /必考|重点|掌握|关键|核心|考点/.test(p.text)
+          let score = readingCaution(p.text) ? -1 : /必考|重点|掌握|关键|核心|考点/.test(p.text)
             ? 2
             : /例题|作业|练习|习题/.test(p.name + p.text)
               ? 1
@@ -28,15 +54,15 @@ export function guide(pages) {
           return {
             id: p.id,
             title: topic(p),
-            reason: ["按课件顺序", "包含练习", "原文强调"][score],
+            reason: score<0 ? "仅供查阅" : ["按课件顺序", "包含练习", "原文强调"][score],
             score,
           };
         })
         .sort((a, b) => b.score - a.score);
-      let notes = cards.slice(0, 6).map((c) => ({
+      let notes = cards.filter(c=>c.score>=0).slice(0, 6).map((c) => ({
         id: c.id,
         body:
-          lines(byId.get(c.id).text)
+          teachingLines(byId.get(c.id).text)
             .find((s) => s.length >= 12)
             ?.slice(0, 210) || c.title,
       }));
@@ -178,8 +204,8 @@ export function template(method) {
         : lessonFor(method);
   return { ...lesson, method };
 }
-export function local(p) {
-  const method = detect(p.text);
+export function local(p, method = detect(p.text)) {
+  if (Object.hasOwn(structuredMethods, method)) return structuredLesson(p.text);
   if (method) return template(method);
   return recallLesson(p);
 }
@@ -190,12 +216,12 @@ export function recallLesson(p) {
     /cache|高速缓[冲存]/i.test(p.text)
   )
     return null;
-  let sentences = lines(p.text).filter((x) => x.length >= 6 && x.length <= 400);
+  let sentences = teachingLines(p.text);
   let pairs = [],
     qs = [];
   for (let s of sentences) {
     let m = s.match(/^(.{2,20}?)(?:是指|指的是|称为|是|指|[:：])(.{4,})$/);
-    if (m && !m[2].includes(m[1])) {
+    if (m && !/^(重点|注|例题|题目|注意|要求|提示|例\s*\d*)$/.test(m[1]) && !m[2].includes(m[1])) {
       let [, t, d] = m;
       pairs.push([t, d]);
       qs.push({
@@ -283,6 +309,7 @@ function norm(x, kind) {
   return /^-?\d{1,12}(?:\.\d{1,10})?$/.test(s) ? String(Number(s)) : s;
 }
 export function grade(q, answers) {
+  if (q.structured) return gradeStructured(q, answers);
   if (q.fields?.includes("答案（数字不写单位，术语按原文）") || q.unverified)
     throw Error("这道题未经核验，请切换到本地练习");
   if (

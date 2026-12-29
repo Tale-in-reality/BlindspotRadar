@@ -1,7 +1,9 @@
-import { mockHistory, pendingRepairs } from "./exam-report.js";
+import { matchesRepair, mockHistory, pendingRepairs } from "./exam-report.js";
+import { pool } from "./lab-pool.js";
 import { calibrate, goalSettings, historicalEvidence, scoreTarget, trainingPlan } from "./strategy.js";
 import { examBasis } from './exam-basis.js';
-import { availableLesson } from "./questions.js";
+import { teachingLesson } from "./questions.js";
+import { isolation } from "./papers.js";
 import { unseenKeys } from "./training.js";
 import { focusTopics } from "./focus.js";
 import { orderTopics } from "./dependencies.js";
@@ -19,10 +21,13 @@ export function configuration(data, now = Date.now()) {
     data.exam > now + 366 * 86400000
   )
     throw Error("考试时间须在未来一年内");
+  if (data.level != null && !["zero","rusty","review"].includes(data.level))
+    throw Error("请选择当前学习基础");
   const start = integer(data.start, 0, 1439),
     end = integer(data.end, 1, 1440);
   if (start >= end) throw Error("每日结束时间要晚于开始时间");
   return {
+    ...(data.level ? {level:data.level} : {}),
     ...(data.focus===true?{focus:true}:{}),
     exam: data.exam,
     budget: integer(data.budget, 0, 100000),
@@ -75,11 +80,14 @@ function availability(conf, now, occupied, done, shared) {
   }
   return days;
 }
-function unit(t, training, now, points, factor) {
-  const review = t.due != null;
+function unit(t, training, now, points, factor, level) {
+  const { canPractice, fresh } = training;
+  const review = canPractice && t.due != null;
   const shortCheck = review && t.state !== "需补习";
   const bridge = shortCheck ? undefined : t.bridge;
-  const prep = !shortCheck && t.hint && !t.focus && !bridge?.text ? 5 : 0;
+  const embedded = t.focus?.pages?.some(p=>["前置符号","先补概念"].includes(p.kind));
+  const prep = shortCheck || bridge?.text || embedded ? 0 :
+    level && canPractice ? ({zero:5,rusty:3,review:1})[level] : t.hint && !t.focus ? 5 : 0;
   const fixed = prep + (bridge?.minutes || 0);
   const base = shortCheck ? Math.min(15, t.minutes) : t.minutes;
   const minutes = Math.ceil(base * factor) + fixed;
@@ -98,7 +106,7 @@ function unit(t, training, now, points, factor) {
     repair: t.repair,
     tier: training.tier,
     depth: training.depth,
-    practiceCount: t.canPractice ? 1 : 0,
+    practiceCount: fresh ? 1 : 0,
     ...(t.focus?{focus:t.focus}:{}),
     topic: t.id,
     bridge,
@@ -111,16 +119,17 @@ function unit(t, training, now, points, factor) {
     minutes,
     prep,
     review,
-    ready: t.due || now,
+    ready: review ? t.due : now,
     priority: (t.repair ? 2 : review && t.due <= now ? 1 : 0) + gain*(t.bonus||1),
-    reason: review ? t.reminder : t.reason + (prep ? " · 先补 5 分钟基础" : ""),
-    finish: t.canPractice ? "完成一道题并核对结果" : "读完原文并复述要点",
-    canPractice: t.canPractice,
+    reason: review && fresh ? t.reminder : t.reason + (prep ?
+      level && canPractice ? " · "+prep+" 分钟"+(level==="zero"?"补基础与自检":"课前自检") : " · 先补 5 分钟基础" : ""),
+    finish: !canPractice ? "读完原文并复述要点" : fresh ? "完成一道题并核对结果" : "重练旧题，核对步骤，不计独立通过",
+    canPractice,
   };
 }
 // Book backwards, one sitting per day. Its buffer and the mock occupy shared slots
 // just like lessons, without exposing any paper content or pretending a paper exists.
-function reserveMocks(days, tasks, conf, goal, capacity, done, minimumStudy) {
+function reserveMocks(days, tasks, conf, goal, capacity, done, minimumStudy, limit) {
   const minutes = conf.mockMinutes ?? 0;
   const completed = new Set(done.filter((d) => d.mock && !d.weak && !d.timeOnly).map((d) => d.source)).size;
   const wanted = minutes ? (goal >= 85 ? 2 : 1) : 0;
@@ -128,7 +137,7 @@ function reserveMocks(days, tasks, conf, goal, capacity, done, minimumStudy) {
   const cost = minutes + 5;
   let scheduled = 0;
   for (const day of days.toReversed()) {
-    if (scheduled >= left || capacity <= 90 || capacity - cost * (scheduled + 1) < minimumStudy) break;
+    if (scheduled >= Math.min(left, limit) || capacity <= 90 || capacity - cost * (scheduled + 1) < minimumStudy) break;
     if (day.left < cost) continue;
     const slot = day.slots.findLast((s) => Math.floor(s.end / MINUTE) * MINUTE - s.start >= cost * MINUTE);
     if (!slot) continue;
@@ -141,6 +150,7 @@ function reserveMocks(days, tasks, conf, goal, capacity, done, minimumStudy) {
     scheduled++;
   }
   const reason = !minutes ? "未启用模考预留" : !left ? "已完成目标场次"
+    : scheduled === limit && scheduled < left ? "练习和前置优先，可用未见题源不足，未安排全部模考"
     : scheduled < left ? "预算、连续时间或可用天数不足，优先保留必要基础，未安排全部模考"
     : "每场另留 5 分钟机动，每天至多一场；仅预留时段，试卷以模考页为准";
   return { minutes, completed, wanted, scheduled, reason, used: scheduled * cost };
@@ -155,6 +165,7 @@ export function schedule(
   shared = null,
   papers = [],
   evidence = historicalEvidence(topics, papers),
+  mockLimit = Infinity,
 ) {
   const tasks = [],
     deferred = [];
@@ -177,17 +188,34 @@ export function schedule(
     if (t.state === "已复测") continue;
     const history = done.filter((d) => !d.attemptOnly && d.topic === t.id && d.source === t.source);
     const points = evidence.value.get(t.id) || 0;
+    // Administrative slides stay searchable. A teacher, past paper, explicit
+    // priority or prerequisite may still make such a page worth studying.
+    if (conf.level && t.readingCaution && !t.method && !t.teacher && !t.due &&
+        !t.papers && !points && !t.adjustments?.length && !required.has(t.id)) {
+      skipped.push({topic:t.id, page:t.page, title:t.name, minutes:t.minutes,
+        referenceOnly:true, why:t.readingCaution+"，保留在资料与范围中，不占突击时间"});
+      continue;
+    }
     const training = trainingPlan(t, goal, capacity, points, required.has(t.id));
-    const u = unit(t, training, now, points, calibration.factor);
+    // Reserve a second attempt only after the core tasks. Extra attempts
+    // still have to claim distinct keys from the same course inventory.
+    const reinforce = conf.level && capacity >= 300 && training.fresh &&
+      t.freshCount > 1 && !t.due && training.tier!=="可延后" && !training.extra;
+    if (reinforce) training.extra=1;
+    const u = unit(t, training, now, points, calibration.factor, conf.level);
     if (points) u.reason += ` · 往年折合百分制 ${Number(points.toFixed(2))} 分（共享题分摊）`;
     if (t.teacher) u.reason = `老师${t.teacher} · ${u.reason}`;
     if (t.teacher === '明确重点') u.priority += 0.5;
+    // A short title or isolated definition must not beat a solvable problem
+    // simply because its reading time is lower. Hard dependencies still win.
+    if (conf.level && !u.review && !t.teacher && !required.has(t.id) && !points && !training.fresh)
+      u.priority *= t.rank==="S" ? 0.7 : 0.32;
     u.prerequisite = required.has(t.id);
     if (u.prerequisite && !u.review) {
       u.reason = `必要前置 · ${u.reason}`;
-      if (u.canPractice) u.finish = "先独立短测；未通过则补习后换题";
+      if (u.practiceCount) u.finish = "先独立短测；未通过则补习后换题";
     }
-    const pending = !history.length || t.due != null || (u.prerequisite && t.canPractice && t.state !== "待复测");
+    const pending = !history.length || u.review || (u.prerequisite && u.canPractice && t.state !== "待复测");
     if (pending) queue.push(u);
     // Each extra is an independently timed submission; never mark a batch done on question one.
     if (t.repair) continue;
@@ -196,7 +224,9 @@ export function schedule(
     for (let i = completed; i < training.extra && i - completed < available; i++) {
       const baseline = Math.max(5, Math.ceil(t.minutes / 2));
       const after = pending || i > completed;
-      extra.push({ ...u, extra: true, review: false, tier: "提分", depth: i ? "限时综合自检" : "迁移自检",
+      // If the main task was completed in an older plan, its first remaining
+      // extra still has to go through the current prerequisite graph.
+      (after ? extra : queue).push({ ...u, reinforce:!!reinforce, extra: true, review: false, tier: "提分", depth: i ? "限时综合自检" : "迁移自检",
         reason: i ? "换题限时完成，记录未完成步骤" : "换题并说明条件变化是否影响方法；同类练习不等于迁移通过",
         finish: "独立提交另一题，核对条件和结果", baseline, minutes: Math.ceil(baseline * calibration.factor),
         focus: undefined, bridge: undefined, prep: 0, before: after ? [t.id] : [], blocked: !!t.missing });
@@ -208,19 +238,27 @@ export function schedule(
   const ordered = orderTopics(graph, queue);
   const coreMinutes = ordered.filter((u) => !u.blocked && (u.review || required.has(u.topic)))
     .reduce((n, u) => n + u.minutes + 5, 0);
-  const scheduledMocks = topics.some((t) => t.canPractice) && (ordered.some((u) => !u.blocked) || !queue.length);
   const mock = reserveMocks(days, tasks, conf, goal, capacity, done,
-    scheduledMocks ? Math.max(60, coreMinutes, ordered.find((u) => !u.blocked)?.minutes || 0) : Infinity);
-  if (mock.wanted > mock.completed && !scheduledMocks) mock.reason = "暂无可执行的练习路线，先核对题源或必要前置";
+    Math.max(60, coreMinutes, ordered.find((u) => !u.blocked)?.minutes || 0), mockLimit);
   remaining -= mock.used;
-  // Interleave depth with breadth instead of letting a long list squeeze out every extra.
+  // Interleave depth with breadth, except when an extra would take another
+  // topic's only question. Claim keys only on placement, never on deferral.
   const followUps = Map.groupBy(extra, (u) => u.topic);
+  const owners = new Map();
+  for (const u of ordered) {
+    if (u.blocked) continue;
+    for (const key of byId.get(u.topic).freshKeys || []) owners.set(key, (owners.get(key) || 0) + 1);
+  }
+  const usedKeys = new Set(), sharedExtras = [];
   const work = ordered.flatMap((u) => {
     const follow = followUps.get(u.topic) || [];
-    followUps.delete(u.topic);
+    if (follow.length && (follow[0].reinforce || byId.get(u.topic).freshKeys?.some(k => owners.get(k) > 1))) {
+      sharedExtras.push(...follow);
+      return [u];
+    }
     return [u, ...follow];
   });
-  for (const u of [...work, ...Array.from(followUps.values()).flat()]) {
+  for (const u of [...work, ...sharedExtras]) {
     if (u.repair && !u.repair.available) {
       deferred.push({ ...u, why: "模考错步暂无可核验的未见题，请补充资料；重练不能替代验证" });
       continue;
@@ -233,6 +271,20 @@ export function schedule(
           : "必要前置未能排入",
       });
       continue;
+    }
+    const topic = byId.get(u.topic);
+    const keys = topic.freshKeys;
+    const key = keys?.find(k => !usedKeys.has(k));
+    if (keys && u.practiceCount && !key) {
+      if (u.extra) continue;
+      if (u.repair) {
+        deferred.push({ ...u, why: "共享未见题已分配，暂无新题验证模考错步" });
+        continue;
+      }
+      u.practiceCount = 0;
+      u.depth = "共享未见题已分配，只重练旧题";
+      u.finish = "重练旧题，核对步骤，不计独立通过";
+      if (u.review) u.reason = u.depth;
     }
     if (u.before.length) {
       u.locked = true;
@@ -268,7 +320,9 @@ export function schedule(
           const start = begin + pause * MINUTE,
             end = start + u.minutes * MINUTE;
           tasks.push({ ...u, start, end });
-          ends.set(u.topic, end);
+          if (key) usedKeys.add(key);
+          // A repeat cannot satisfy an independent prerequisite check.
+          if (!u.canPractice || u.practiceCount) ends.set(u.topic, end);
           // A future review can leave usable time earlier in this same slot.
           if (begin > slot.start)
             day.slots.splice(day.slots.indexOf(slot), 0, {
@@ -294,10 +348,33 @@ export function schedule(
             : "考前可用时段不足或与其他课程冲突",
       });
   }
+  // The lab can start a rule paper with one unseen question. Reclaim any
+  // unsupported reservations (including buffers) and refill the freed slots.
+  // The limit strictly decreases; there are at most two sittings.
+  if (mock.scheduled) {
+    const executable = new Set(tasks.filter(t => t.practiceCount && !t.locked).map(t => t.topic));
+    const remainingKeys = new Set();
+    let count = 0;
+    for (const t of topics) {
+      if (!executable.has(t.id) && t.state !== '已复测') continue;
+      if (!t.canPractice || t.method === 'recall' || t.missing) continue;
+      if (t.mockKeys) {
+        for (const key of t.mockKeys) if (!usedKeys.has(key)) remainingKeys.add(key);
+      } else {
+        // Legacy callers without course materials only supply aggregate counts.
+        const planned = tasks.filter(u => u.topic === t.id && u.practiceCount).length;
+        count += Math.max(0, (t.freshCount ?? Infinity) - planned);
+      }
+    }
+    const limit = count + remainingKeys.size;
+    if (limit < mock.scheduled) return schedule(topics, conf, now, occupied, done, shared, papers, evidence, limit);
+  }
   tasks.sort((a, b) => a.start - b.start);
   const rationale = [
-    capacity <= 90 ? "可用时间不超过 90 分钟，只排基础与单次练习，综合题先练步骤分。"
-      : goal >= 85 ? "先做综合整题，再安排换题自检；题型和变式需以实际题库为准。"
+    !tasks.some(t => t.practiceCount) ? "本轮没有可排的未见题，阅读复述或重练不计独立通过。"
+      : capacity <= 90 ? "可用时间不超过 90 分钟，只排基础与单次练习，综合题先练步骤分。"
+      : tasks.some(t => t.reinforce) ? "基础任务优先，时间和未见题充足时再留一次换题自检。"
+      : goal >= 85 && tasks.some(t => t.extra) ? "先做综合整题，再安排换题自检；题型和变式需以实际题库为准。"
       : goal >= 75 ? "整题验算优先，时间充足时加练有明确历史分值的重点。"
       : "优先基础题和必要前置，综合题先争取关键步骤分。",
     !topics.some((t) => t.canPractice) ? "没有可核验题源，提高目标也不会自动生成练习。"
@@ -321,15 +398,26 @@ export function replan(c, topics, occupied, now = Date.now(), shared = null) {
   const version = (c.plan?.version || 0) + 1;
   const {active, omitted, evidence} = examBasis(c, topics);
   const selected = c.exam.focus ? focusTopics(c, active, omitted) : active;
-  const holes = pendingRepairs(c);
+  const course = c.history ? c : { ...c, history: [] };
+  const blocked = isolation(c.files || []);
+  const holes = pendingRepairs(course, blocked);
+  const omittedSkills = new Set(topics.filter(t => t.refs?.some(r => omitted.has(r.id))).map(t => t.method));
   const inventory = selected.map((t) => {
     const relevant = holes.filter(x => x.page === t.page || t.refs?.some(r => r.id === x.page));
     const repair = relevant.find(x => x.available) || relevant[0];
+    const page = course.pages?.[repair?.page ?? t.page];
+    if (!course.pages) return t; // abstract topics without a course inventory
+    const items = page && (repair || (c.exam.mockMinutes && t.canPractice))
+      ? pool(course, page, blocked) : [];
+    const mockKeys = items.filter(q => !omittedSkills.has(q.skill)).map(q => q.key);
     if (repair) return { ...t, repair, page: repair.page, state: "需补习", due: now, canPractice: repair.available,
+      freshKeys: items.filter(q => matchesRepair(q, repair)).map(q => q.key), mockKeys,
       reminder: repair.whole ? "模考失分 · 未定位错步，独立完成完整新题" : `模考失分 · ${repair.field} · ${repair.full ? "错步已通过，独立完成完整新题" : "先补错步，再做完整新题"}` };
-    if (!t.canPractice || !c.pages?.[t.page] || !c.history) return t;
-    const lesson = availableLesson(c, c.pages[t.page]);
-    return { ...t, freshCount: lesson ? unseenKeys(c, lesson).size : 0 };
+    if (!t.canPractice || !page) return { ...t, canPractice: false, mockKeys: [] };
+    const lesson = teachingLesson(course, page, blocked);
+    if (!lesson || lesson.method === 'recall') return { ...t, canPractice: false, mockKeys: [] };
+    const freshKeys = [...unseenKeys(course, lesson)];
+    return { ...t, freshKeys, mockKeys, freshCount: freshKeys.length };
   });
   // Keep all actual minutes, even when the source is withdrawn or the
   // student reopens an exposed paper. Only current reports fill exam slots.

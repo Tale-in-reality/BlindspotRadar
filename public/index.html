@@ -14,13 +14,16 @@
     <link rel="stylesheet" href="/sprint.css" />
     <script defer src="/sprint.js"></script>
     <script defer src="/outcomes.js"></script>
+    <script defer src="/coach.js"></script>
+    <link rel="stylesheet" href="/journey.css" />
+    <script defer src="/journey.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
     <header>
       <div class="row">
         <strong><i></i>盲点雷达<span id="devBadge" hidden>开发版 · 独立数据</span></strong>
-        <div class="tools">
+        <div class="tools" id="utilities">
           <button data-act="settings" id="providerLabel">模型设置</button>
           <button type="button" data-act="backups">备份与恢复</button>
           <a href="/library" id="lib">资料中心</a><em id="mode"></em
@@ -33,6 +36,7 @@
     <div id="notice" role="alert" hidden></div>
     <div id="busy" hidden>正在处理，请稍候…</div>
     <main id="main"></main>
+    <footer id="moreTools"></footer>
     <template id="backupTemplate"><dialog id="snapshots" aria-labelledby="snapshotTitle">
       <form method="dialog" class="row"><h2 id="snapshotTitle">本机备份与恢复</h2><button class="ghost">关闭</button></form>
       <p>保存全部课程、原件和已保存的进度，不含模型密钥。备份与原件在同一设备，请另行保管。</p>

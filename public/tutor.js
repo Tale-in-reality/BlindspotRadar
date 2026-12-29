@@ -1,3 +1,19 @@
+// Classic scripts: the classroom supplies data already filtered for this view.
+function coachPathPanel(path) {
+  if (!path?.prerequisite && !path?.counterexample) return "";
+  return `${path.prerequisite ? `<p><b>必要前置：</b>${h(path.prerequisite)}</p>` : ""}
+    ${path.counterexample ? `<details><summary>反例纠偏 · 哪一步不能照搬？</summary><p>${h(path.counterexample)}</p></details>` : ""}`;
+}
+function coachGuidedPanel(g) {
+  if (!g) return "";
+  if (g.complete && g.review?.length)
+    return `<p><b>下一轮重点：</b>${g.review.map(h).join("、")}。先遮住解析，试着自己走完这几步。</p>`;
+  return g.task ? `<p><b>本步任务：</b>${h(g.task)}</p>` : "";
+}
+function coachDiagnosisPanel(d) {
+  return d?.reason ? `<p><b>原答线索：</b>${h(d.reason)}</p>` : "";
+}
+
 const tutorActions = [
   "compareMethods",
   "textbook",
@@ -259,6 +275,25 @@ function readerExercises(section, pending) {
     `<div class="row"><span>#${r.id + 1} · ${h(r.title)}</span>${btn(r.practice === "recall" ? "原文回忆" : "本地讲解与例题", "startTask", r.id, "ghost")}${r.practice === "fresh" ? btn("独立做一道未见题", "readerPractice", r.id) : ""}</div>`
   ).join("")}</section>`;
 }
+function bookSource(r) {
+  return [r.main && "主资料", r.role, r.teacher, r.caution].filter(Boolean).join(" · ");
+}
+function bookContinuity(s) {
+  const entries = [];
+  if (s.objective) entries.push(["本节目标", s.objective.goal, s.objective.id]);
+  for (const t of s.taught || []) {
+    entries.push([`第 ${t.section} 节已讲（AI，非掌握记录）`, `${t.goal} · ${t.steps}`]);
+    entries.push(["先试着回忆", t.recall]);
+  }
+  for (const r of s.recap) entries.push(["上节原文回顾", r.excerpt, r.id]);
+  for (const r of s.requirements) entries.push([r.kind, r.quote, r.id]);
+  for (const d of s.background) entries.push(["前文术语 · " + bookSource(d), d.quote, d.id]);
+  for (const d of s.conflicts || []) {
+    entries.push(["同名待辨 · " + d.term, "原文表述不同，先核对语境，不自动套用。"]);
+    for (const v of d.variants) entries.push([bookSource(v), v.quote, v.id]);
+  }
+  return entries;
+}
 function readerView() {
   const sy = c.syllabus;
   if (!sy?.count)
@@ -271,7 +306,8 @@ function readerView() {
   const s = sections[index],
     l = s.lesson;
   const chapter = sy.chapters.find((ch) => ch.name === s.name);
-  const pending = chapter.sections.filter((part) => !part.lesson);
+  const gap = chapter.sections.findIndex((part) => !part.lesson);
+  const pending = gap < 0 ? [] : chapter.sections.slice(gap);
   const groups = sy.clusters.filter((g) => g.ids.length > 1);
   return (
     (key && selected < 0 ? `<aside class="warn">上次阅读的小节已变化，已显示第一节。请从课程目录重新定位。${btn("从第一节重新开始", "readPart", 0, "ghost")}</aside>` : "") +
@@ -283,11 +319,11 @@ function readerView() {
  <div class="row">${list.ai && sections.some((x) => !x.lesson?.deep) ? btn("分块精读全课", "deepBook", index) : ""}${list.ai && sections.some((x) => !x.lesson) ? btn("生成全课速成教材", "writeCourse", index) : ""}${btn("导出全课 Markdown", "downloadBook", "", "ghost")}</div>
  <h2>${h(s.name)} · ${h(s.rows[0].title)}</h2>
  <label>课程目录<select id="readerIndex">${sections.map((part, i) => `<option value="${i}" ${index === i ? "selected" : ""}>${h(part.name)} · 第 ${i + 1} 节 · ${h(part.rows[0].title)}${part.lesson ? " · 已精讲" : ""}</option>`).join("")}</select></label>
- <p>先按原资料顺序理解概念，再做题。每节最多 8 段，摘录不代替全文；只含作业时请补充教材。</p>
+ <p>目录保留原顺序，节内串讲优先主资料和课件。每节最多 8 段；只有题干时请补充讲义。</p>
  ${list.ai && pending.length ? `<div class="row">${l ? "" : btn("从本节开始精讲", "writeOne", index)}${btn("连续编写本章 · 余 " + pending.length + " 节", "writeChapter", index, "ghost")}</div>` : ""}
  </section>
  <article>${s.bridge ? "<small>接上节：" + h(s.bridge) + "</small>" : ""}
- ${s.recap.map((r) => `<p>回顾 · ${h(r.excerpt)}</p>${ref(c.pages[r.id])}`).join("")}
+ ${bookContinuity(s).map(([label, text, id]) => `<p><b>${h(label)}</b> · ${h(text)}</p>${id == null ? "" : ref(c.pages[id])}`).join("")}
  ${
    sy.dependencies?.length
      ? `<details><summary>知识依赖图 · ${sy.dependencies.length} 条候选关系（术语复现不等于必修）</summary>${sy.dependencies
@@ -299,13 +335,11 @@ function readerView() {
          .join("")}</details>`
      : ""
  }
- ${s.requirements.map((r) => `<aside><b>${r.kind}</b> · ${h(r.quote)}${ref(c.pages[r.id])}</aside>`).join("")}
- ${s.ambiguous?.length ? "<p>定义有分歧，暂不自动引用：" + h(s.ambiguous.join("、")) + "</p>" : ""}
- ${s.background.map((d) => `<p>前置术语 · ${h(d.quote)}</p>${ref(c.pages[d.id])}`).join("")}
  ${l ? `<small>AI 串讲 · ${l.deep ? "分块精读版" : "基于每段前 350 字"}，请对照下方资料</small><h2>${h(l.goal)}</h2><p>${h(l.basics)}</p><h3>从原理到步骤</h3><p>${h(l.steps)}</p><h3>跟做示例</h3><p>${h(l.example)}</p><aside class="tip">${h(l.pitfall)}</aside>` : "<h3>本节原文导学</h3>"}
- ${s.rows.map((r) => `<h3>${["概念", "理解", "示例", "练习"][r.rank]} · ${h(r.title)}</h3><p>${h(r.excerpt)}</p>${ref(c.pages[r.id])}${btn("追问与自测", "tutor", r.id, "link")}`).join("")}
+ ${s.rows.map((r) => `<h3>${["概念", "理解", "示例", "练习"][r.rank]} · ${h(r.title)}</h3><small>${h(bookSource(r))}</small><p>${h(r.excerpt)}</p>${ref(c.pages[r.id])}${btn("追问与自测", "tutor", r.id, "link")}`).join("")}
  <h3>合上资料，试着回答</h3><p>${h(l?.recall || "用自己的话解释「" + s.rows[0].title + "」，再举一个能用它解决的问题。")}</p>
  ${readerExercises(s, sy.pendingPractice)}
+ ${s.next ? `<aside><b>下一节目标</b> · ${h(s.next.goal)}${ref(c.pages[s.next.id])}</aside>` : "<p>全课收束：试着串起各节方法，说明各自的适用条件。</p>"}
  <div class="row">${index ? btn("上一节", "readPart", index - 1, "ghost") : ""}${index + 1 < sections.length ? btn("下一节", "readPart", index + 1) : btn("查看盲区", "radar")}</div></article>
  ${transferPanel()}<section class="box"><h2>全课题型地图</h2><p>按任务线索和关键词归组 · ${groups.length} 组重复考法，${sy.clusters.length - groups.length} 条单独线索。计数为材料段数，不是考试概率。</p>
  ${sy.clusters.map((g) => `<details><summary>${h(g.name)} · ${g.ids.length} 段</summary><p>${h(g.tip)}</p>${list.ai && g.ids.length > 1 ? btn("归纳代表题解法", "groupMethods", sy.clusters.indexOf(g)) : ""}${g.ids.map((id) => btn("第 " + (id + 1) + " 段", "tutor", id, "link")).join("")}</details>`).join("")}
@@ -356,13 +390,19 @@ async function readerAction(a, id) {
   if (a === "readPart") return show("reader");
   const chapter = sy.chapters.find((ch) => ch.sections.includes(part));
   const deep = a === "deepBook";
-  const todo = (
+  const scope = (
     deep || a === "writeCourse"
       ? sy.chapters.flatMap((ch) => ch.sections)
       : a === "writeOne"
         ? [part]
         : chapter.sections
-  ).filter((s) => (deep ? !s.lesson?.deep : !s.lesson));
+  );
+  const first = scope.findIndex((s) => (deep ? !s.lesson?.deep : !s.lesson));
+  if (first < 0) return;
+  // Filling a gap or upgrading to deep reading changes the following lessons.
+  const todo = scope.slice(first);
+  const all = sy.chapters.flatMap((ch) => ch.sections);
+  const affected = all.slice(all.indexOf(todo[0]) + 1).filter((s) => s.lesson).length;
   if (deep && todo.some((s) => s.chunks > 24))
     throw Error("有单节超过52800字符，请先拆分后精读。");
   const jobs = deep
@@ -372,12 +412,14 @@ async function readerAction(a, id) {
     !confirm(
       (list.provider?.model || "当前模型") +
         " · " +
-        (a === "writeCourse" ? "生成全课速成教材，已生成节将跳过。" : "") +
-        "将分 " +
-        jobs.length +
+        (a === "writeCourse" ? "生成全课速成教材，跳过已连续完成的小节。" : "") +
+        `共 ${todo.length} 节，${jobs.length} 次请求。` +
+        (affected ? `接续内容变化将使后面 ${affected} 节旧讲解失效，本次范围内会重写，范围外需另行续写。` : "") +
+        "发送范围内的标题、资料角色、教师标记、本节和下节目标、上节两条摘录、最近两节 AI 目标/方法/自检、最多四条术语原句与十二个待辨词。" +
         (deep
-          ? " 次请求，发送范围内全部可用正文（含练习）、所选标题和回顾，每块最多2260字符（含重叠）。将更新原有速读版。逐块保存，刷新暂停。继续？"
-          : " 次发送各节的标题、上节末主题、两条回顾、最多四条术语原句及每段前350字给配置的模型。每节自动保存，刷新可中止后续请求。继续？"),
+          ? "精读发送全部可用正文（含练习），每块最多2260字符（含重叠），再整合摘要。将更新原有速读版。"
+          : "速读发送每段前350字（含练习）。") +
+        "逐次保存，刷新暂停。继续？",
     )
   )
     return;
@@ -391,7 +433,7 @@ async function readerAction(a, id) {
       throw Error(
         "教材在本批第 " +
           (i + 1) +
-          " 次请求停止，之前已保存，重新生成会跳过已完成节。" +
+          " 次请求停止，之前已保存，重试从断点继续。" +
           e.message,
       );
     }

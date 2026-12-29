@@ -1,11 +1,34 @@
+import { calculationTeaching } from "./calculation-teaching.js";
 import { isolation } from "./papers.js";
 import { units } from "./units.js";
-import { coaching } from "./coaching.js";
+import { coaching, bridgeFor } from "./coaching.js";
 
 // These checks teach a decision, not an answer from the independent question pool.
 const paths = {
   ...Object.fromEntries(Object.entries(units).map(([key,u]) =>
     [key,{need:u.inputs,boundary:u.use,deep:u.deep,contrast:u.contrast,checks:u.checks}])) ,
+  cache: {
+    need: "地址要唯一定位一个字节，先看块内，再看行，最后核对标记。",
+    boundary: "组相联用组号而非行号，按字编址也要先调整位置数。",
+    deep: "每行放一块，行数乘块大小得到数据容量。主存地址除去这两段后剩下的高位用来比较标记。",
+    contrast: "找书时先看架号，再核对书名，最后翻到页码。架号相同不能保证是同一本书。",
+    checks: [
+      ["同一行的不同主存块靠哪段区分？", ["标记", "偏移"], 0, "行相同不代表主存块相同。"],
+      ["容量不变，块变大，行数怎么变？", ["增多", "减少"], 1, "行数等于容量除以块大小。"],
+      ["偏移定位的是哪里？", ["块内位置", "行号"], 0, "偏移不跨块。"],
+    ],
+  },
+  series: {
+    need: "先确认流过两只电阻的是同一电流，才能从总量反推局部电压。",
+    boundary: "有分支时不能把各支路的电阻直接相加。",
+    deep: "两段电压相加得到总电压，把每段写成电流乘电阻，再提取公共电流，就得到等效电阻。",
+    contrast: "把两段看成两道连续的坡，经过它们的车流相同，各段高度差加起来才是总落差。",
+    checks: [
+      ["串联增加一个正电阻，总电阻怎么变？", ["变小", "变大"], 1, "串联电阻相加。"],
+      ["中间没有支路，两段电流如何？", ["相等", "按阻值分配"], 0, "稳态时中间节点不积累电荷。"],
+      ["相同电流下哪段分压更高？", ["小电阻", "大电阻"], 1, "电压与电阻成正比。"],
+    ],
+  },
   nfa: {
     need: "先分清读一个字符和不读字符，否则会把两次转移合成一步。",
     boundary: "题目若要求最小化，还需划分等价状态；确定化本身不保证状态最少。",
@@ -92,10 +115,15 @@ const paths = {
     ],
   },
 };
-export function pathway(l, p, blocked = () => false) {
-  const path = paths[l.method];
+function lessonQuestion(l) {
+  return l.session || l.stage === "result" || l.result || l.remedy
+    ? l.questions?.[l.index % l.questions.length] : l.example;
+}
+export function pathway(l, p, blocked = () => false, q = lessonQuestion(l)) {
+  const teaching = calculationTeaching(l.method, q);
+  const path = teaching?.path ?? paths[l.method];
   if (!path) return;
-  const card = coaching[l.method];
+  const card = teaching?.card ?? coaching[l.method];
   const notation = [];
   if (["first", "ll"].includes(l.method) && p.text.includes("$"))
     notation.push(
@@ -120,6 +148,8 @@ export function pathway(l, p, blocked = () => false) {
       .filter(item => !blocked(JSON.stringify(item)))
       .sort((a, b) => Number(b.index === index) - Number(a.index === index)),
   };
+  const enriched = { ...result, ...bridgeFor(l.method, blocked) };
+  if (!blocked(JSON.stringify(enriched))) return enriched;
   if (!blocked(JSON.stringify(result))) return result;
 }
 const alternatives = {
@@ -129,6 +159,16 @@ const alternatives = {
   书写或计算失误: "逐项抄回中间结果，与原题逐字符核对。",
 };
 const probes = {
+  cache: [
+    ["只扩大主存，块大小和行数不变，哪段需要加长？", ["行索引", "标记"], 1, "新增的主存高位要参与标记比较。"],
+    ["行数翻倍，行号位数如何变化？", ["加一位", "翻倍"], 0, "多一位就能区分两倍的位置。"],
+    ["块不变，只增加行数，块内偏移呢？", ["变长", "不变"], 1, "块内位置数没有变化。"],
+  ],
+  series: [
+    ["两只相同正电阻串联，等效电阻是单只的多少？", ["两倍", "一半"], 0, "同一电流下两段电压相加。"],
+    ["总电压不变，串联电阻增加，电流怎样变？", ["增大", "减小"], 1, "电流和总电阻成反比。"],
+    ["求第一段电压，应把电流乘以什么？", ["第一段电阻", "总电阻"], 0, "量要对应同一段。"],
+  ],
   ...Object.fromEntries(Object.entries(units).map(([key,u]) => [key,u.probes])),
   nfa: [
     [
@@ -187,12 +227,65 @@ const probes = {
     ],
   ],
 };
-function safeProbe(method, index, blocked) {
-  const probe = probes[method]?.[index];
+function safeProbe(l, index, blocked) {
+  const probe = (calculationTeaching(l.method, lessonQuestion(l))?.probes ?? probes[l.method])?.[index];
   if (!probe) return;
   const [question, choices, correct, why] = probe;
   if (!blocked(JSON.stringify({question,choices,why})) &&
       !blocked("答案：" + choices[correct])) return probe;
+}
+// Match observable differences first. These are hypotheses, not a new grader.
+function errorSignal(method, q, e, index) {
+  const given = String(e.given ?? "").normalize("NFKC").trim();
+  const expected = String(e.answer);
+  if (q?.kind === "set") {
+    const terms = s => new Set(s.replace(/[{}]/g, "").trim().split(/[,、;\s]+/));
+    const actual = terms(given), wanted = terms(expected);
+    const extra = [...actual].some(x => !wanted.has(x));
+    const missing = [...wanted].some(x => !actual.has(x));
+    if (!extra && !missing)
+      return ["书写或计算失误", "集合元素相符，但分隔或括号格式不同。请用逗号分隔各项。"];
+    if (method === "first" && index === 1 && actual.has("ε"))
+      return ["概念不清", "把空串列作了后继。检查它能否作为一个实际输入符号出现。"];
+    if (method === "nfa" && !index && !extra && !actual.has(q.prompt.match(/初态为 (\d+)/)?.[1]))
+      return ["漏看条件", "集合漏了初态。先检查不走任何边时所在的位置。"];
+    if (!extra) return ["漏看条件", "已列出的元素都符合，但集合不完整。逐条标记已检查的分支。"];
+    if (!missing) return ["用错方法", method === "nfa" ? "多列了状态。核对每条路径实际消耗了几个字符。" : "多列了符号。逐项指明它来自哪条产生式、哪种可空条件。"];
+  }
+  if (method === "pageAddress" && index === 2 && Number(given) === Number(expected) - Number(q.answers[1]))
+    return ["漏看条件", "写到了页框起点，检查原来的页内偏移是否保留。"];
+  if (method === "blockLeaders" && index === 1 && given === q.answers[0])
+    return ["漏看条件", "只列了跳转目标。检查首行和各条跳转后的下一行。"];
+  if (method === "quadruples") {
+    const [op,left,right,out] = expected.split(",");
+    if (given.replace(/\s/g, "") === [op,right,left,out].join(","))
+      return ["用错方法", "左右操作数次序颠倒。对照表达式树检查两侧的位置。"];
+  }
+  if (method === "ll" && ["ε", "×"].includes(given) && ["ε", "×"].includes(expected))
+    return ["概念不清", "空产生式与无可用产生式混用了。前者仍然是一条合法规则。"];
+  if (method === "compiler" && index === 2 && given === "等价" && q?.answers[0] === q?.answers[1])
+    return ["用错方法", "单次输出相同，但题目问所有输入。试着改变输入，比较两式的变化量。"];
+  if (method === "testPartitions" && index < 2 && Math.abs(Number(given) - Number(expected)) === 1)
+    return ["漏看条件", "与有效边界相差一个整数。把端点代回，特别检查等号。"];
+  if (method === "cache" && index > 0 && Number(given) === 2 ** Number(expected))
+    return ["概念不清", "填的是可区分的位置数，题目要的是编号所需位数。"];
+  if (/^-?\d+(?:\.\d+)?$/.test(expected)) {
+    if (/^-?\d+(?:\.\d+)?\s*(?:秒|页|位|次|%|V|Ω|A|ns|B)$/.test(given) && parseFloat(given) === Number(expected))
+      return ["书写或计算失误", "数值相符，但数字栏带了单位。核对量纲后只填数值。"];
+    if (Number(given) === -Number(expected) && Number(expected) !== 0)
+      return ["书写或计算失误", "绝对值吻合，正负号不同。逐项核对括号与符号。"];
+    if (method === "spool" && Number(given) === Number(q?.answers[1-index]))
+      return ["用错方法", "填入的是另一栏的时长。区分开始服务与服务结束两个时点。"];
+  }
+}
+function nextAction(d, blocked) {
+  const cause = d.corrected || d.cause;
+  const base = alternatives[cause];
+  const task = d.proof?.pass ? "小测已通过，回到原题，单独重做出错的一栏。" :
+    d.proof ? "先看讲义的反例，解释小测里所选做法为什么不成立，再重做错步。" :
+    d.repeated ? "这一步再次出错，换一个条件试着找反例。" : "";
+  const advice = base + task;
+  return !blocked(advice) ? advice : !blocked(base) ? base : "";
 }
 export function diagnose(l, prev, blocked = () => false) {
   const r = l.result;
@@ -207,20 +300,26 @@ export function diagnose(l, prev, blocked = () => false) {
         (x.answer === "ε") === (e.answer === "ε") &&
         (x.answer === "×") === (e.answer === "×")),
   );
-  const probe = safeProbe(l.method,index,blocked);
-  const cause = r.confidence >= 3 ? "用错方法" : "概念不清";
+  const probe = safeProbe(l,index,blocked);
+  const q = l.questions?.[l.index % l.questions.length];
+  const signal = errorSignal(l.method, q, e, index);
+  const [cause, reason] = signal ?? (repeated ?
+    ["用错方法", "上一次也在这一步出错，先检查规则是否适用。"] :
+    r.confidence >= 3 ? ["用错方法", "有把握但未答对，尚不能区分选法和执行失误。"] :
+    ["概念不清", "现有作答不足以确定原因，先核对基本概念。"]);
   return {
     cause,
+    reason: blocked(reason) ? undefined : reason,
     probe: probe ? { question: probe[0], choices: probe[1] } : undefined,
     repeated,
     field: e.name,
     focus: index,
-    advice: alternatives[cause],
+    advice: nextAction({cause,repeated}, blocked),
     options: Object.keys(alternatives),
   };
 }
 function currentField(l, e) {
-  if (Object.hasOwn(units,l.method))
+  if (Object.hasOwn(units,l.method) || ["cache", "series", "mixedCircuit", "stagedMotion"].includes(l.method))
     return l.questions[l.index % l.questions.length].fields.indexOf(e.name);
   if (l.method === "nfa") return e.name.includes("初始 ε") ? 0 : 1;
   if (l.method === "first") return e.name.startsWith("FOLLOW") ? 1 : 0;
@@ -242,7 +341,9 @@ export function reviseDiagnosis(c, cause, choice) {
   if (!attempt || !r.attemptId || c.reserved?.includes(attempt.key))
     throw Error("原记录已不可用");
   const updated = { ...r.diagnosis };
-  const probe = safeProbe(l.method,updated.focus,isolation(c.files || []));
+  const blocked = isolation(c.files || []);
+  const probe = safeProbe(l,updated.focus,blocked);
+  if (updated.reason && blocked(updated.reason)) delete updated.reason;
   if (!probe) {
     delete updated.probe;
     delete updated.proof;
@@ -257,9 +358,9 @@ export function reviseDiagnosis(c, cause, choice) {
       throw Error("诊断小题已完成或不适用");
     const pass = choice === probe[2];
     updated.proof = { choice, pass, why: probe[3] };
-    updated.cause = pass ? "漏看条件" : "概念不清";
+    updated.cause = !pass ? "概念不清" : updated.cause === "书写或计算失误" ? updated.cause : "漏看条件";
   } else updated.corrected = cause;
-  updated.advice = alternatives[updated.corrected || updated.cause];
+  updated.advice = nextAction(updated, blocked);
   r.diagnosis = updated;
   attempt.diagnosis = updated;
 }

@@ -1,3 +1,4 @@
+import { warmup, checkWarmup } from "./rush.js";
 import { simulationOptions } from "./simulation.js";
 import { sprint } from "./sprint.js";
 import { learningOutcomes, recordExamResult } from "./outcomes.js";
@@ -6,7 +7,7 @@ import { pathway, reviseDiagnosis } from "./pathway.js";
 import {runLab,labView,mockPapers} from "./lab.js";
 import { concepts } from "./focus.js";
 import { transfer } from "./transfer.js";
-import {guideStep,guidedView} from "./guided.js";
+import {guideStep,guidedView,guidedQuestion} from "./guided.js";
 import {webStudy} from "./web-study.js";
 import { syllabus } from "./reader.js";
 import { teach,tutorView,comparisonView } from "./tutor-session.js";
@@ -65,7 +66,8 @@ import {
   submit,
   upgrade,
 } from "./training.js";
-const studySchema = 10;
+import { coach } from "./coach.js";
+const studySchema = 14;
 const { dev, test, port, dir } = initialize();
 const host = "127.0.0.1:" + port;
 mkdirSync(join(dir, "files"), { recursive: true });
@@ -88,7 +90,8 @@ function read(id) {
         "null",
     ),
   );
-  if (course && course.studySchema < studySchema && !course.lab) {
+  if (course && course.studySchema < studySchema && !course.lab &&
+      !(course.studySchema>=11 && Object.values(course.lessons||{}).some(l=>l.session))) {
     rebuild(course, false, { refreshQuestions: true });
     refreshPlan(course);
     course.studySchema = studySchema;
@@ -168,6 +171,8 @@ function view(c, library = false, calculated, browse = false) {
     c.files.filter((f) => f.hold || f.overlap).map((f) => f.id),
   );
   const blocked = isolation(c.files);
+  const teachingQuestion = lesson?.stage === "lesson" && (lesson.session ? q :
+    (lesson.guided && guidedQuestion(c,lesson,blocked)) || lesson.example);
   const topics = library ? [] : (calculated ?? analyze(c));
   const sy = library || practicing ? undefined : syllabus(c,blocked);
   if (sy) {
@@ -218,6 +223,7 @@ function view(c, library = false, calculated, browse = false) {
     skipped: c.skipped,
     archives: c.archives,
     exam: c.exam,
+    intake: c.intake,
     sharedDaily: sharedDaily(),
     plan: c.plan,
     completed: (c.completed || []).filter((d) =>
@@ -270,9 +276,11 @@ function view(c, library = false, calculated, browse = false) {
         : !library && lesson
           ? {
               ...lesson,
+              entryCheck: undefined,
+              warmup: warmup(c,blocked),
               guided: guidedView(c,lesson,blocked),
-              path: lesson.stage === "lesson" ? pathway(lesson,c.pages[c.active],blocked) : undefined,
-              foundation: lesson.stage === "lesson" ? foundation(lesson.method,blocked) : undefined,
+              path: lesson.stage === "lesson" ? pathway(lesson,c.pages[c.active],blocked,teachingQuestion) : undefined,
+              foundation: lesson.stage === "lesson" ? foundation(lesson.method,blocked,teachingQuestion) : undefined,
               freshCount: unseenKeys(c,lesson).size,
               questions: undefined,
               session: undefined,
@@ -327,6 +335,12 @@ async function upload(r) {
   if(c?.lab)throw Error("请先完成当前课堂或考试");
   if (!c || (append && Number(form.get("version")) !== c.version))
     throw Error("资料已更新，请刷新");
+  if (!append && form.has("intake")) {
+    let proposed;
+    try { proposed=JSON.parse(form.get("intake")); } catch { throw Error("请重新填写考试信息"); }
+    if (!proposed?.level) throw Error("请选择当前学习基础");
+    c.intake={...configuration(proposed),autoBudget:proposed.autoBudget===true};
+  }
   const paths = JSON.parse(form.get("paths") || "[]");
   const before = c.files.length;
   const options = {
@@ -351,6 +365,12 @@ async function upload(r) {
   return view(c, form.get("library") === "1", topics);
 }
 async function update(c, b) {
+  if (b.action === "coach") {
+    const reply = await coach(c,b);
+    if (read(c.id)?.version !== b.version) throw Error("进度已更新，请刷新后重新提问");
+    if (reply.result) commit(c, false);
+    return { ...reply, version: c.version };
+  }
   if (b.action === "knowledge") {
     if (c.lab || c.lessons[c.active]?.stage === "practice")
       throw Error("请先完成独立练习");
@@ -419,6 +439,9 @@ async function update(c, b) {
   switch (b.action) {
     case "guided":
       guideStep(c,b,isolation(c.files));
+      break;
+    case "warmup":
+      checkWarmup(c,b,isolation(c.files));
       break;
     case "recordExamResult":
       if (L?.stage === "practice") throw Error("请先完成独立练习");
@@ -507,6 +530,7 @@ async function update(c, b) {
       const t = analyze(c).find((x) => x.id === b.topic);
       if (!t || t.canPractice || !finishTask(c, t.id, Date.now(), b.minutes))
         throw Error("仅可确认当前计划中的阅读任务，练习需提交答案");
+      if (L?.stage==="lesson" && !L.session && t.page===c.active) c.active=null;
       break;
     }
     case "overview": {
@@ -650,6 +674,10 @@ async function update(c, b) {
         for (let p of c.pages) p.on = !p.unverified && ids.has(p.id);
         c.groups = guide(c.pages.filter((p) => p.on));
         if (!c.groups.length) throw Error("至少纳入一段可读资料");
+        if (c.intake && !c.exam) {
+          if (b.intake!==false) c.exam=configuration(b.intake ?? c.intake);
+          delete c.intake;
+        }
         c.active = null;
       }
       break;
@@ -855,6 +883,9 @@ const assets = {
   "/basis.js": ["basis.js", "text/javascript"],
   "/study.js": ["study.js", "text/javascript"],
   "/study.css": ["study.css", "text/css"],
+  "/journey.js": ["journey.js","text/javascript"],
+  "/journey.css": ["journey.css","text/css"],
+  "/coach.js": ["coach.js","text/javascript"],
   "/cloud.js":["cloud.js","text/javascript"],
   "/app.js": ["app.js", "text/javascript"],
   "/style.css": ["style.css", "text/css"],

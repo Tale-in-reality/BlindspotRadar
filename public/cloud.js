@@ -92,6 +92,10 @@ function downloadBook() {
         .map((r) => heading(r.title))
         .filter((t) => t.length > 1);
       rows.push("### " + (titles[0] || s.lesson?.goal || "知识单元"));
+      for (const [label, text, id] of bookContinuity(s)) {
+        const p = c.pages[id];
+        rows.push(`**${label}** · ${text}${p ? `（${p.name} · ${p.loc}）` : ""}`);
+      }
       if (s.lesson) {
         for (const [k, label] of Object.entries(labels))
           rows.push("**" + label + "** · " + s.lesson[k]);
@@ -103,9 +107,11 @@ function downloadBook() {
             p.name +
             " · " +
             p.loc +
+            " · " + bookSource(r) +
             (heading(r.title).length > 1 ? " — " + heading(r.title) : ""),
         );
       }
+      if (s.next) rows.push("**下一节目标** · " + s.next.goal);
     }
   }
   const link = document.createElement("a");

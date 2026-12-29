@@ -83,26 +83,15 @@ function show(next) {
   $("#mode").textContent = list.ai ? "AI 精讲已配置" : "本地学习";
   document.querySelector("header").hidden=!!c?.lab;
   if(c?.lab){
+    $("#moreTools").innerHTML="";
     $("#nav").innerHTML="";
     $("#main").innerHTML=labRoom(c.lab);
     watchLab();
     return;
   }
-  $("#nav").innerHTML = c
-    ? `<div class="row"><b>${h(c.name)}</b><nav>${[
-        ["scope", "资料与范围"],
-        ["guide", "课程导读"],
-        ["lab","独立挑战"],["reader","整章复习"],["tutor","速成教材"],
-        ["map", "考点地图"],
-        ["plan", "突击计划"],
-        ["radar", "盲区复习"],
-        ["learn", "速成课堂"],
-        ["history", "练习记录"],
-        ["sprint", "考前冲刺"],
-      ]
-        .map(([id, t]) => btn(t, id, "", tab === id ? "selected" : "link"))
-        .join("")}</nav></div>`
-    : "";
+  const ready = c && (c.practicing || c.groups?.length);
+  $("#nav").innerHTML = ready ? navigation() : "";
+  $("#moreTools").innerHTML = ready ? toolLinks() : "";
   $("#main").innerHTML = {
     new: create,
     scope: scopeView,
@@ -118,7 +107,9 @@ function show(next) {
     history: historyView,
   }[tab]();
   if (tab === "scope") count();
-  if (!c?.practicing && c?.groups?.length && ["guide","learn","plan"].includes(tab)) {
+  if (["scope","new"].includes(tab)) previewTiming();
+  if (["reader","tutor","learn"].includes(tab) && !c.practicing) $("#main").insertAdjacentHTML("afterbegin",lessonNav());
+  if (!c?.practicing && c?.groups?.length && !c.exam?.level && ["guide","learn","plan"].includes(tab)) {
     const due=c.topics.filter(t=>t.due && t.due<=Date.now());
     if (due.length) {
       const repair=due.filter(t=>t.state==="需补习").length;
@@ -143,7 +134,7 @@ function show(next) {
 function create() {
   return `<section class="hero">
 <div><small>期末突击学习空间</small><h1>从一份课件，<br>到独立做对一道题<span>。</span></h1>
-<p>导入资料 → 确认考试范围 → 开始第一节</p>
+<p>告诉我哪天考试，从第一道题开始练。</p>
 <div class="tools welcome-actions"><a href="#upload">导入我的资料 ↓</a>${btn("体验示例课：Cache 地址划分 →", "demo", "", "ghost")}</div>
 <p class="welcome-note">示例课自带讲义和练习，不需要配置 AI。</p></div>
 <svg viewBox="0 0 300 245" aria-hidden="true"><g transform="translate(150 123)" fill="none" stroke="#829a90">
@@ -153,25 +144,26 @@ ${[35, 68, 101, 133].map((r) => `<circle r="${r}" stroke-dasharray="${r === 133 
 <path d="M0 0L124-49" stroke="#d5ff85" stroke-width="2"/>
 <g fill="#d5ff85" stroke="none"><circle r="6"/><circle cx="64" cy="-25" r="6"/><circle cx="-65" cy="77" r="4"/></g><circle cx="64" cy="-25" r="13" stroke="#d5ff85"/>
 </g></svg></section>
-<form id="upload" class="box"><small>新建课程</small><h2>带上你手里的资料</h2><label id="drop"><strong>＋ 选择文件或拖到这里</strong><span>PDF、PPT、Word、图片、ZIP、TXT、MD</span><input id="files" name="files" required multiple type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.md,.jpeg,.jpg,.png,.webp,.zip,.bspot"><em id="chosen">每次 1～40 个文件 · 普通文件每个 ≤ 50 MB · 采集包 ≤ 30 MB</em></label>
+<form id="upload" class="box">${stepper(0)}<small>01 / 新建课程</small><h2>带上你手里的资料</h2><label id="drop"><strong>＋ 选择文件或拖到这里</strong><span>PDF、PPT、Word、图片、ZIP、TXT、MD</span><input id="files" name="files" required multiple type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.md,.jpeg,.jpg,.png,.webp,.zip,.bspot"><em id="chosen">每次 1～40 个文件 · 普通文件每个 ≤ 50 MB · 采集包 ≤ 30 MB</em></label>
 <a href="/library">批量导入文件夹、追加资料、粘贴截图或校对 OCR →</a><div class="cols"><label>课程名称<input name="name" required maxlength="90" placeholder="例如：计算机组成原理"></label><label>考试范围（选填，留空为全部）<input name="scope" maxlength="500" placeholder="第1–6章，第4章不考浮点数"></label></div>
-<label><input type="checkbox" name="hold" value="1"> 整批预留为模考资料，不参与教学</label><p>未见卷和配套答案请先单独预留，再追加讲义。混合文件请分批导入。</p>
+${intakeForm()}<label><input type="checkbox" name="hold" value="1"> 整批预留为模考资料，不参与教学</label><p>未见卷和配套答案请先单独预留，再追加讲义。混合文件请分批导入。</p>
 <div class="row"><p>资料保存在本机。仅主动选用 AI 时，将摘要或所选段落交给已配置的服务。</p><button>解析课程资料 →</button></div></form>`;
 }
+function scopePart(p){return `<div class="part"><label><input type="checkbox" name="ids" value="${p.id}" ${p.unverified ? "disabled" : ""} ${p.on && !p.unverified ? "checked" : ""}><b>${p.section || (p.ch ? "第 " + p.ch + " 章" : "章号未知")}</b> · ${h(p.reason)}${p?.chapterAuto ? " · 自动归章（题型特征与 " + p.chapterAuto.count + " 份同类资料一致，可手动校准）" : ""}${p.chapterHint ? " · 同类考法候选（未自动纳入）：" + p.chapterHint.map(x => "第" + x.ch + "章 " + x.count + "份来源").join("、") : ""}${p.unverified ? " · 待校对，仅阅读" : ""}</label><p>${p.hidePreview ? "含练习原题，展开后将记录查看。" : h(p.text.slice(0, 90))}</p>${ref(p)}</div>`;}
 function scopeView() {
   const pending = c.pages.filter(p => p.unverified).length;
   const available = c.pages.length - pending;
   const library = `/library?id=${encodeURIComponent(c.id)}`;
-  return `<div class="box"><small>01 / 核对输入</small><h2>资料与范围</h2>
+  return `<div class="box">${!c.groups.length?stepper(1):""}<small>核对输入</small><h2>资料与范围</h2>
 <div class="scope-summary"><span>${c.files.length} 份文件</span><span>可选 ${available} 段</span><b id="selectionTotal"></b><span>待校对 ${pending} 段</span></div>
 ${!available ? '<p class="warn">暂无可选资料。请先校对识别结果，或补充可读的教学资料。</p>' : ''}
 <a href="${library}">去资料中心校对或追加资料 →</a>
 ${c.files.map((f) => `<details ${f.warnings.length ? "open" : ""}><summary>${h(f.name)} · ${h(f.report.status)} · ${c.pages.filter((p) => p.file === f.id).length} 段</summary><p class="warn">${h([f.report.reason, ...f.warnings].join("；"))}</p></details>`).join("")}
 <form id="scope" class="row"><input name="scope" value="${h(c.scope)}" placeholder="第1～6章，第4章不考浮点数"><button class="ghost">重新识别</button></form>
 <p>重新识别会重算范围，手动勾选可能改变。可填写「只考 3.2」或「第1～6章，第4章不考浮点数」。排除标题会沿用到下一处章节标题，请核对未标明小节的续页。</p></div>
-<form id="confirm" class="box"><div class="row"><h2>确认纳入内容</h2><div>${btn("全选", "all", "", "link") + btn("清空", "none", "", "link")}</div></div>
-${c.pages.map((p) => `<div class="part"><label><input type="checkbox" name="ids" value="${p.id}" ${p.unverified ? "disabled" : ""} ${p.on && !p.unverified ? "checked" : ""}><b>${p.section || (p.ch ? "第 " + p.ch + " 章" : "章号未知")}</b> · ${h(p.reason)}${p?.chapterAuto ? " · 自动归章（题型特征与 " + p.chapterAuto.count + " 份同类资料一致，可手动校准）" : ""}${p.chapterHint ? " · 同类考法候选（未自动纳入）：" + p.chapterHint.map(x => "第" + x.ch + "章 " + x.count + "份来源").join("、") : ""}${p.unverified ? " · 待校对，仅阅读" : ""}</label><p>${p.hidePreview ? "含练习原题，展开后将记录查看。" : h(p.text.slice(0, 90))}</p>${ref(p)}</div>`).join("")}
-<div class="row sticky"><b id="count" aria-live="polite"></b><button>确认范围，生成导读 →</button></div></form>`;
+<form id="confirm" class="box">${compactSettings()}<div class="row"><h2>确认纳入内容</h2><div>${btn("全选", "all", "", "link") + btn("清空", "none", "", "link")}</div></div>
+${scopeSummary()}
+<div class="row sticky"><b id="count" aria-live="polite"></b><button>确认范围，${c.intake?"安排今天的学习":"生成导读"} →</button></div></form>`;
 }
 function firstUnit(topics) {
   const byId = new Map(topics.map(t => [t.id,t]));
@@ -219,9 +211,33 @@ function courseThread() {
   });
   return '<section class="box"><small>本地导读 · 按当前范围整理</small><h2>这门课怎么学</h2><p>'+connections.map(h).join(" ")+'</p><ol>'+rows.join("")+'</ol><p>每节先看例题，再合上讲义独立做一道不同的题。重做原题只用于纠错。</p></section>';
 }
+function practiceCoverage(sy) {
+  if (!sy?.count) return '';
+  const sections = sy.chapters.flatMap(ch => ch.sections);
+  if (sy.pendingPractice) {
+    const row = sections.flatMap(s => s.rows).find(r => r.practice === 'resume');
+    return `<aside class="tip">有未完成的练习，交卷后再更新各节题源。${row ? btn('继续原题', 'train', row.id) : btn('返回课堂', 'learn')}</aside>`;
+  }
+  const labels = {fresh:'有未见题', review:'只能重练', recall:'仅能回忆', none:'暂无练习'};
+  const counts = {fresh:0, review:0, recall:0, none:0};
+  const items = sections.map(({rows}, index) => {
+    const kind = Object.keys(labels).find(k => rows.some(r => r.practice === k)) || 'none';
+    counts[kind]++;
+    return `<li>${btn(`第 ${index+1} 节 · ${rows[0].title}`, 'readPart', index, 'link')}　${labels[kind]}</li>`;
+  });
+  return `<section class="box" id="practiceCoverage"><h2>哪些小节能独立练习？</h2>
+    <p>${Object.entries(counts).map(([k,n]) => `${labels[k]} ${n} 节`).join(' · ')}</p>
+    <small>按每节目前可做的最高一档统计。不同小节可能共用题目，节数不是题数。</small>
+    ${counts.fresh < sections.length ? '<p>没有新题时，先对照原文复述方法，再补充范围内、非预留的例题和解题步骤。只有支持的题型才能自动核验。</p>' : ''}
+    <details><summary>按小节查看并开始复习</summary><ul>${items.join('')}</ul></details></section>`;
+}
 function overview() {
   return `${nextStep()}
+  ${todayRoute()}
+  ${c.exam?.level ? `<details class="box route-details"><summary>查看课程导读、题源与掌握证据</summary>` : ""}
   ${shortcuts()}
+  ${learningEvidence(c)}
+  ${practiceCoverage(c.syllabus)}
   ${courseThread()}
 <section class="box"><div class="row"><small>课前准备</small>${resumeReading()}${btn("从第一节开始系统复习","readPart",0)}${list.ai ? btn("生成 AI 导读与首章精讲", "overview", "", "ghost") : ""}</div>${c.overview ? `<h2>课程导读</h2><p>${h(c.overview.orientation)}</p><ol>${c.overview.route.map((x) => "<li>" + h(x) + "</li>").join("")}</ol><h3>首章精讲</h3><p>${h(c.overview.chapter)}</p><ul>${c.overview.essentials.map((x) => "<li>" + h(x) + "</li>").join("")}</ul><em>AI 依据章节标题与首章摘要生成，请对照下方原文。</em>` : "<p>下方为原文自动摘录，顺序参考重点词与练习线索，不代表考试概率。</p>"}</section>${c.groups
     .map(
@@ -230,19 +246,20 @@ function overview() {
       ) => `<section class="box"><small>${h(g.name)} · 速成讲义</small><h2>${h(g.cards[0].title)}</h2><p>${h(g.summary)}</p><ol>${g.notes.map((x) => `<li>${h(x.body)} <em>来源 #${x.id + 1}</em></li>`).join("")}</ol>
 ${g.cards.map((k) => `<div class="part"><div class="row"><div><em>#${k.id + 1} · ${k.reason}</em><h3>${h(k.title)}</h3></div>${btn("学习这一段 →", "open", k.id, "ghost")}</div>${ref(c.pages[k.id])}</div>`).join("")}</section>`,
     )
-    .join("")}`;
+    .join("")}${c.exam?.level?"</details>":""}`;
 }
 function guidedPanel(l) {
   if (!l.foundation || l.resume || !(l.example?.fields?.length>1)) return "";
   const g=l.guided;
+  if(!g && c.exam?.level)return "";
   if(!g)return `<article><h3>想先试一小步？</h3><p>每次只做一步，卡住可以单独看这一步。本次跟做不计入独立成绩。</p>${btn("带我一步步做","guided:start","","ghost")}</article>`;
   return `<article id="guidedPanel"><small>第 ${g.round} 轮 · ${g.example?"重练示范":"分步带做"} · 不计独立成绩</small>
-    <h3>${h(g.prompt)}</h3>
+    <h3>${h(g.prompt)}</h3>${coachGuidedPanel(g)}
     ${g.done.map((d,i)=>`<p><b>${i+1}. ${h(d.name)}：${h(d.answer)}</b> · ${d.helped?"已看本步":d.mistakes?"订正":"答对"}<br>${h(d.why)}</p>`).join("")}
     ${g.complete?`<p>已走完 ${g.total} 步。累计试错 ${g.errors} 次。${l.freshCount?"下一步合上示范，换一道题独立做。":"未见题已用完，可以再练步骤。"}</p>
     ${btn("重新跟做","guided:retry","","ghost")}${l.freshCount?btn("独立试试","practice"):""}`:
     `<form id="guidedForm"><label>第 ${g.done.length+1}/${g.total} 步 · ${h(g.field)}<input name="value" autocomplete="off" required maxlength="300"></label>
-    <p role="status">${h(g.feedback)}</p><div class="row"><button>核对这一步</button>${btn("只看本步","guided:show","","ghost")}</div></form>`}
+    <p role="status">${h(g.feedback)}</p>${coachCue(l)}<div class="row"><button>核对这一步</button>${btn("只看本步","guided:show","","ghost")}</div></form>`}
     </article>`;
 }
 async function guidedAction(op,value) {
@@ -262,6 +279,7 @@ function diagnosisPanel(r) {
   if (!d) return "";
   return `<aside class="tip"><b>${d.repeated?"同一步再次出错 · 换一种讲法":"疑似错因 · 可更正"}</b>
     <p>依据：${h(d.field)} 出错，${r.confidence>=3?"提交时较有把握":r.confidence?"提交时把握不足":"未记录把握"}。系统推测：${h(d.cause)}。</p>
+    ${coachDiagnosisPanel(d)}
     ${d.probe?`<div class="part"><strong>错因小测 · 不计独立成绩</strong><p>${h(d.probe.question)}</p>
       ${d.proof?`<p>你选了：${h(d.probe.choices[d.proof.choice])} · ${d.proof.pass?"规则判断正确，回查原题条件。":"这条规则还需补习。"}${h(d.proof.why)}</p>`:d.probe.choices.map((v,i)=>btn(v,"probe",i,"ghost")).join("")}</div>`:""}
     <label>我的判断 <select id="cause">${d.options.map(v=>`<option ${v===(d.corrected||d.cause)?"selected":""}>${h(v)}</option>`).join("")}</select></label>
@@ -274,6 +292,7 @@ function learn() {
     q = l.question;
   let content = "";
   if (l.stage === "lesson") {
+    const flow=c.exam?.level;
     const ex = l.example;
     const f = l.foundation;
     const foundation = f ? `<section class="box"><small>零基础起步 · 本地讲解</small><p>${h(f.plain)}</p>
@@ -281,11 +300,16 @@ function learn() {
       <details><summary>换个讲法 · 类比与推导</summary><p>${h(l.path.contrast)}</p><p>${h(l.path.deep)}</p><b>不能照搬的情况</b><p>${h(l.path.boundary)}</p></details>
       ${l.path.notation.map(n=>'<p class="tip">'+h(n)+'</p>').join("")}`:""}
       <details><summary>读懂符号和术语</summary><p>${h(f.terms)}</p></details>
-      <details><summary>什么时候用，第一步做什么</summary><p>${h(f.use)}</p><p>${h(f.inputs)}</p><ol>${f.steps.map(s=>"<li>"+h(s)+"</li>").join("")}</ol><p>自查：${h(f.check)}</p></details></section>` : "";
-    content = `${foundation}${l.remedy ? `<aside class="tip"><strong>补习错步 · ${h(l.remedy.field)}</strong>${l.remedy.alternate?`<p><b>换一种方法：</b>${h(l.remedy.alternate)}</p>`:""}<p>${h(l.remedy.advice)}</p><p>${h(l.remedy.rule)}</p><p>${h(l.remedy.check)}</p><em>原答案已保留。此次重做单独记录，下一道新题再验证。</em></aside>` : ""}${l.explanation ? `<aside class="ai-note"><small>AI 补充讲解 · 请对照原文</small><h3>${h(l.explanation.title)}</h3><p>${h(l.explanation.intro)}</p><ul>${l.explanation.points.map((t) => "<li>" + h(t) + "</li>").join("")}</ul></aside>` : ""}<small>${l.method==="recall"?"原文提炼":"本地补充讲义 · 与课程出处分列"}</small><p class="intro">${h(l.intro)}</p><ol>${l.points.map((s) => `<li>${h(s)}</li>`).join("")}</ol>${ref(p)}
+      <details><summary>什么时候用，第一步做什么</summary><p>${h(f.use)}</p><p>${h(f.inputs)}</p><ol>${(l.method==="cache"?f.steps.toReversed():f.steps).map(s=>"<li>"+h(s)+"</li>").join("")}</ol><p>自查：${h(f.check)}</p></details></section>` : "";
+    const remedial=l.remedy ? `<aside class="tip"><strong>补习错步 · ${h(l.remedy.field)}</strong>${l.remedy.alternate?`<p><b>换一种方法：</b>${h(l.remedy.alternate)}</p>`:""}<p>${h(l.remedy.advice)}</p><p>${h(l.remedy.rule)}</p><p>${h(l.remedy.check)}</p><em>原答案已保留。此次重做单独记录，下一道新题再验证。</em></aside>` : "";
+    const focused=flow && (l.remedy||l.guided||l.resume);
+    const revisit=flow&&l.remedy?`<div class="route-action">只修改出错的步骤。${btn("回到原题 →","practice")}</div>${coachCue(l)}`:"";
+    content = `${entryPanel(l)}${remedial}${revisit}${flow?guidedPanel(l):""}
+    ${focused?"<details><summary>需要时回看讲义和示范</summary>":""}
+    ${foundation}${l.explanation ? `<aside class="ai-note"><small>AI 补充讲解 · 请对照原文</small><h3>${h(l.explanation.title)}</h3><p>${h(l.explanation.intro)}</p><ul>${l.explanation.points.map((t) => "<li>" + h(t) + "</li>").join("")}</ul></aside>` : ""}<small>${l.method==="recall"?"原文提炼":"本地补充讲义 · 与课程出处分列"}</small><p class="intro">${h(l.intro)}</p><ol>${l.points.map((s) => `<li>${h(s)}</li>`).join("")}</ol>${ref(p)}
  ${
    ex
-     ? `<article><small>例题拆解</small><h3>${h(ex.prompt)}</h3><ol>${[
+     ? `<article id="worked"><small>例题拆解</small><h3>${h(ex.prompt)}</h3><ol>${[
          ...(l.method === "cache" ? [...ex.steps].reverse() : ex.steps),
        ]
          .map((x) => `<li>${h(x)}</li>`)
@@ -295,11 +319,16 @@ function learn() {
      : ""
  }
  ${!ex ? '<p class="tip">本段暂无可验证的练习题，阅读后可对照原文复述。</p>' : l.method === "recall" ? '<p class="tip">本段仅有原文回忆，不计入独立解题验证。</p>' : ''}
- ${guidedPanel(l)}
+ ${focused?"</details>":""}
+ ${readingExit(l)}
+ ${flow?dockLesson(l):guidedPanel(l)}
+ ${flow && l.path?"<details class='more-rehearsal'><summary>更多讲法与自检</summary>":""}
+ ${coachPathPanel(l.path)}
  ${checkpoint(l.path)}
- <div class="row">${btn("本段教材与变式","tutor",p.id,"ghost")}${list.ai ? btn("生成本段 AI 精讲", "ai", p.id, "ghost") : btn("换一段资料", "guide", "", "link")}${ex ? btn(l.resume ? "回到原题 →" : l.method === "recall" ? "开始原文回忆" : l.freshCount ? "独立做一道新题 →" : "新题已用完，重练旧题", "practice") : btn("查看复习计划", "plan")}</div>`;
+ ${flow && l.path?"</details>":""}
+ <div class="row">${btn("本段教材与变式","tutor",p.id,"ghost")}${list.ai ? btn("生成本段 AI 精讲", "ai", p.id, "ghost") : btn("换一段资料", "guide", "", "link")}${ex ? btn(l.resume ? "回到原题 →" : l.method === "recall" ? "开始原文回忆" : l.freshCount ? "独立做一道新题 →" : "新题已用完，重练旧题", "practice","",flow?"link":"") : btn("查看复习计划", "plan","","ghost")}</div>`;
   } else if (l.stage === "practice")
-    content = `<article><small>${l.recall ? "原文回忆 · 不计独立解题验证" : l.answerSeen ? "已看同题答案 · 仅作练习" : l.repeat || l.promptSeen ? "已见题 · 本次重练" : l.helpLevel ? "已使用帮助" : l.index ? "换题验证" : "独立练习"}</small><h3>${h(q.prompt)}</h3></article>
+    content = `<article><small>${l.recall ? "原文回忆 · 不计独立解题验证" : l.answerSeen ? "已看同题答案 · 仅作练习" : l.repeat || l.promptSeen ? "已见题 · 本次重练" : l.coached ? "已使用课堂求助 · 不计独立通过" : l.helpLevel ? "已使用帮助" : l.index ? "换题验证" : "独立练习"}</small><h3>${h(q.prompt)}</h3></article>
     ${
       l.hints.length && !l.hintsHidden
         ? `<aside class="tip">${l.hints.map((x) => `<p><strong>${h(x.title)}</strong>　${h(x.text)}</p>`).join("")}
@@ -308,6 +337,7 @@ function learn() {
     }
     ${l.solution ? `<article><strong>参考答案：${h(l.solution.answers.join(" / "))}</strong><ol>${l.solution.steps.map((s) => "<li>" + h(s) + "</li>").join("")}</ol></article>` : ""}
     ${l.canSwap ? btn("换一道未见题","swapUnseen","","ghost") : ""}
+    ${coachPanel()}
     <form id="answer"><div class="cols">${q.fields.map((f, i) => `<label>${h(f)}<input required name="answers" maxlength="300" autocomplete="off" value="${h(l.draft[i])}"></label>`).join("")}</div>
     <label>提交前有多大把握？ <select name="confidence"><option value="0">暂不记录</option><option value="1">完全靠猜</option><option value="2">不太确定</option><option value="3">比较确定</option><option value="4">非常确定</option></select></label>
     ${l.planned ? '<label>本题实际用时（分钟）<input type="number" name="minutes" min="1" max="1440" placeholder="留空按打开题目至提交计时，含离开时间"></label>' : ""}
@@ -317,14 +347,15 @@ function learn() {
       l.result;
     content = `<article><small>${errors.length ? "需要补习 · " + errors.length + " 处待修正" : "本题答对 · 不等于长期掌握"}</small>
       <h3>${h(q.prompt)}</h3><p>你的答案：${h(answers.join(" / "))}　参考答案：${h(correct.join(" / "))}</p>
-      ${errors.map((e) => `<h3>${h(e.name)}：${h(e.given)} → ${h(e.answer)}</h3><p>${h(e.help)}</p>`).join("")}
+      ${firstCorrection(errors)}
       ${steps?.length ? `<details><summary>查看完整步骤</summary><ol>${(l.method === "cache" ? [...steps].reverse() : steps).map((t) => "<li>" + h(t) + "</li>").join("")}</ol></details>` : ""}</article>
+      ${resultAction(l)}
       ${diagnosisPanel(l.result)}
       <p class="tip">${l.method === "recall" ? "本次只核对原文记忆，不计入独立解题验证。" : errors.length ? (confidence >= 3 ? "先核对自己选用的方法与适用条件，再做一题。" : "先回看出错的这一步，再独立换题验证。") : confidence === 2 && !l.result.helpLevel && !l.result.repeat ? "答对但不太确定，先独立换题验证，不必重学整节。" : !independent || confidence === 1 ? "需要再用未见过的题目独立验证。" : l.result.delayed ? "本次间隔复测通过。" : c.exam && c.history.at(-1).at + 86400000 >= c.exam.exam ? "距考试不足一次完整的 24 小时间隔，考前无法完成延迟复测。" : "24 小时后可复测，具体安排请查看突击计划。"}</p>
-      <div class="row">${(errors.length ? btn("补习错步并重做原题", "remedy", "", "ghost") : btn("回看讲义", "review", "", "ghost")) + btn("查看盲区", "radar", "", "link") + btn(l.method === "recall" ? "继续原文回忆" : !l.freshCount ? "新题已用完，重练旧题" : errors.length ? "已补习，换题验证 →" : "继续练习 →", "next")}</div>
+      <div class="row">${(errors.length ? btn("补习错步并重做原题", "remedy", "", "ghost") : btn("回看讲义", "review", "", "ghost")) + btn("查看盲区", "radar", "", "link") + btn(l.method === "recall" ? "继续原文回忆" : !l.freshCount ? "新题已用完，重练旧题" : errors.length ? "已补习，换题验证 →" : "继续练习 →", "next","",c.exam?.level?"link":"")}</div>
       ${c.plan ? `<div class="result-route">以上练习针对当前考点。${btn("返回计划看下一项 →", "plan", "", "ghost")}</div>` : ""}`;
   }
-  return `<section class="box"><small>${l.stage === "practice" ? "使用提示、回看讲义或查看解析后，本题不计独立通过" : h(l.source)}</small><h2>${l.stage === "practice" ? "试着自己做一遍" : h(l.concept)}</h2>${content}</section>`;
+  return `<section class="box">${lessonSteps(l)}<small>${l.stage === "practice" ? "课堂求助、使用提示、回看讲义或查看解析后，本题不计独立通过" : h(l.source)}</small><h2>${l.stage === "practice" ? "试着自己做一遍" : h(l.concept)}</h2>${l.stage === "practice" ? "" : coachPanel()}${content}</section>`;
 }
 function draftId() {
   return ["draft", c.id, c.lesson.started, c.lesson.key].join(":");
@@ -343,6 +374,7 @@ function attemptLabel(r) {
     [
       r.repeat ? "重练" : r.promptSeen ? "已见题" : "",
       r.hintUsed || r.helpLevel === 1 ? "提示" : "",
+      r.coached ? "课堂求助" : "",
       r.manual ? "查阅手册" : "",
       r.reviewed ? "回看讲义" : "",
       r.answerSeen ? "已看答案或解析" : "",
@@ -466,13 +498,24 @@ document.onclick = (e) => {
       );
     return;
   }
+  const toggle=e.target.closest("[data-expand]");
+  if(toggle){
+    const parts=toggle.closest(".chapter-group").querySelector(".parts");
+    parts.hidden=!parts.hidden;
+    toggle.textContent=parts.hidden?"查看明细":"收起明细";
+    toggle.setAttribute("aria-expanded",String(!parts.hidden));
+    return;
+  }
   let b = e.target.closest("[data-act]");
   if (!b) return;
   let a = b.dataset.act,
     id = Number(b.dataset.id);
   run(
     async () => {
+      if(["simplify","askStep"].includes(a))return stepHelp(b);
+      if(["entry","showExample","classroom"].includes(a))return journeyAction(a,id);
       if(["backups","backupCreate","backupRestore","backupOpen"].includes(a))return snapshots(a,b);
+      if(a.startsWith("coach:"))return coachAction(a.slice(6));
       if(a.startsWith("guided:"))return guidedAction(a.slice(7));
       if(await cloudAction(a,id))return;
       if(a==="lab"||a==="sprint")return show(a);
@@ -649,12 +692,17 @@ document.onsubmit = (e) => {
         );
       case "schedule":
         return action("plan", { config: planConfig(f) }, "plan");
-      case "upload":
+      case "upload": {
+        const config=intakeConfig(e.target);
+        if(config)f.set("intake",JSON.stringify(config));
         return upload(f);
+      }
+      case "readDone":
+        return action("finish",{topic:lessonTask().topic,minutes:+f.get("actual")||Math.max(1,Math.min(1440,Math.ceil((Date.now()-(c.lesson.openedAt||Date.now()))/60000)))},"guide");
       case "scope":
         return action("scope", { scope: f.get("scope") }, "scope");
       case "confirm":
-        return action("confirm", { ids: f.getAll("ids").map(Number) }, "guide");
+        return action("confirm", { ids: f.getAll("ids").map(Number), ...(c.intake?{intake:intakeConfig(e.target)}:{}) }, "guide");
       case "answer":
         return action("answer", {
           answers: f.getAll("answers"),
@@ -666,6 +714,7 @@ document.onsubmit = (e) => {
   });
 };
 function count() {
+  countChapters();
   const n = document.querySelectorAll("#confirm [name=ids]:enabled:checked").length;
   const summary = `已选 ${n} 段`;
   $("#selectionTotal").textContent = summary;
@@ -674,6 +723,8 @@ function count() {
   $("#confirm button:not([type])").disabled = !n;
 }
 document.oninput = (e) => {
+  if(e.target.closest(".timing"))e.target.closest(".timing").dataset.edited="1";
+  if(e.target.closest(".setup"))previewTiming();
   if(e.target.closest("#labDraft"))saveLabSoon();
   if (e.target.closest("#answer"))
     sessionStorage.setItem(draftId(), JSON.stringify(draft()));
@@ -681,6 +732,10 @@ document.oninput = (e) => {
   if (e.target.id === "topicSearch") filterTopics();
 };
 document.onchange = (e) => {
+  if(e.target.matches("[data-chapter]")){
+    for(const box of e.target.closest(".chapter-group").querySelectorAll("[name=ids]:enabled"))box.checked=e.target.checked;
+    return count();
+  }
   if (e.target.matches(".teacher-topic")) return teacherSources(e.target);
   if (e.target.closest("#answer"))
     return background({ action: "draft", ...draft() });
@@ -700,6 +755,14 @@ document.onchange = (e) => {
   }
   if (e.target.id === "switch") run(() => load(e.target.value));
   if (e.target.name === "ids") count();
+  if (e.target.closest(".review-settings")) {
+    const form=$("#confirm");
+    const stamp=form.querySelector("[name=deadline]").value;
+    const goal=form.querySelector("[name=target]").value;
+    const daily=form.querySelector("[name=limit]").value;
+    form.querySelector(".review-settings span").textContent=stamp?`${when(new Date(stamp).getTime())} · 目标 ${goal} 分 · 每天 ${daily} 分钟`:"暂不排课";
+    form.querySelector("button:not([type])").textContent=stamp?"确认范围，安排今天的学习 →":"确认范围，生成导读 →";
+  }
   if (e.target.id === "files") {
     let fs = [...e.target.files];
     $("#chosen").textContent = fs.map((f) => f.name).join(" · ");

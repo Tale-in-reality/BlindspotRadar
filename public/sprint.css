@@ -1,3 +1,10 @@
+.learning-evidence { overflow-wrap: anywhere; }
+.learning-evidence .sp-next, #sprint .sp-book tbody tr:first-child {
+  background: #edf5f1;
+  color: #193832;
+}
+.learning-evidence .sp-next { padding: .75rem 1rem; border-inline-start: 3px solid #287461; }
+.learning-evidence ul { padding-inline-start: 1.3rem; line-height: 1.8; }
 #sprint {
   max-width: 56rem;
   margin: auto;

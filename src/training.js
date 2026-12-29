@@ -3,7 +3,7 @@ import { diagnose, pathway } from "./pathway.js";
 import { grade } from "./learn.js";
 import { teachingLesson, hash, matches } from "./questions.js";
 import { isolation } from "./papers.js";
-import { coaching, foundation, guidance } from "./coaching.js";
+import { cardFor, foundation, guidance } from "./coaching.js";
 import { sourceRef, questionKey, topicInfo, revision } from "./topics.js";
 
 export function materialFor(p, c) {
@@ -76,7 +76,9 @@ export function startQuestion(c, l, advance = false) {
       ...(c.seen || []),
       ...c.history.map((a) => a.key || questionKey(a)),
     ]);
-    const fresh = advance ? unseenKeys(c,l) : null;
+    // A generated variant may already have been shown as another page's
+    // worked example. Fixed templates retain their explicit review/swap flow.
+    const fresh = advance || current(l)?.structured ? unseenKeys(c, l) : null;
     const first = l.index;
     for (let n = 0; n < l.questions.length; n++) {
       l.index = (first + n) % l.questions.length;
@@ -110,7 +112,7 @@ export function revisitError(l, blocked = () => false) {
     throw Error("请从错题进入补习");
   const q = current(l);
   const mistake = l.result.errors[0];
-  const card = foundation(l.method,blocked);
+  const card = foundation(l.method,blocked,q);
   const focus = {
     spool: mistake.name.includes("等待") ? 1 : 2,
     first: mistake.name.startsWith("FOLLOW") ? 2 : 1,
@@ -191,7 +193,7 @@ export function requestHelp(l, b) {
   const s = l.session;
   if (b.action === "hint") {
     s.hintUsed = true;
-    s.hintStep = Math.min(coaching[l.method] ? 5 : 1, (s.hintStep || 0) + 1);
+    s.hintStep = Math.min(cardFor(l.method, current(l)) ? 5 : 1, (s.hintStep || 0) + 1);
     s.hintsHidden = false;
   }
   if (b.action === "review") s.reviewed = true;
@@ -220,6 +222,7 @@ export function practiceView(c, l) {
       index: l.index,
       question: { prompt: q.prompt, fields: q.fields },
       started: l.session.started,
+      coached: !!l.session.coached,
       planned: c.plan?.tasks.some(
         (t) => t.topic === topic && t.ready <= Date.now(),
       ),
@@ -255,6 +258,9 @@ export function submit(c, l, b, clock) {
       (l.session.sourceRevision && l.session.sourceRevision !== revision(p)))
     throw Error("当前题目或资料已变化，请刷新并核对范围");
   const errors = grade(q, b.answers);
+  // Display and repair dependent fields in the order they are computed.
+  // Leave the stored field/answer layout untouched for existing drafts.
+  if (l.method === "cache") errors.reverse();
   if (l.method === "nfa") {
     const initial = q.prompt.match(/初态为 (\d+)/)?.[1];
     const closure = errors.find(e => e.name === "初始 ε 闭包");
@@ -297,6 +303,7 @@ export function submit(c, l, b, clock) {
     helpLevel,
     promptSeen,
     answerSeen,
+    coached: !!l.session.coached,
     hintUsed: !!hintUsed || helpLevel === 1,
     hintStep: l.session.hintStep || (hintUsed || helpLevel === 1 ? 1 : 0),
     reviewed: !!reviewed,

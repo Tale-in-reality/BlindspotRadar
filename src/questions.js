@@ -1,14 +1,17 @@
 import { createHash } from "node:crypto";
 import { local, recallLesson, template } from "./learn.js";
-import { methods } from "./methods.js";
+import { supplementSkill } from "./supplement-units.js";
+import { detect, templateMethods } from "./methods.js";
 
 export const hash = (...parts) =>
   createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 24);
 const normalize = (text) => text.normalize("NFKC").replace(/\s/g, "");
 export const questionKey = (q) => hash(normalize(q.prompt));
 
-const catalogue = Object.keys(methods).flatMap((method) => {
+const pools = new Map();
+const catalogue = Object.keys(templateMethods).flatMap((method) => {
   const lesson = template(method);
+  pools.set(method, [lesson.example, ...lesson.questions].map(questionKey));
   return [lesson.example, ...lesson.questions].map((q) => ({
     prompt: normalize(q.prompt),
     key: questionKey(q),
@@ -26,6 +29,12 @@ export function matches(text) {
       pos = body.indexOf(prompt, pos + prompt.length)
     )
       found.push({ key, start: pos, end: pos + prompt.length });
+  }
+  // Generated tasks do not belong to the finite template catalogue. Match
+  // their complete normalized stems even across page breaks, without storing
+  // course content in a process-wide index.
+  for (const m of body.matchAll(/(?:理想直流电路,|物体沿直线同向运动,)[^。]{1,220}。(?:[^。]{1,220}。){1,2}?按栏中单位填数,也可带等值单位或填分数;中间不舍入,非整除保留至少四位有效数字。/gu)) {
+    found.push({key: hash(m[0]), start: m.index, end: m.index + m[0].length});
   }
   found.sort((a, b) => a.start - b.start);
   return found.map(({ key, end }, i) => {
@@ -52,8 +61,20 @@ export function reservedKeys(files) {
   return [...keys].sort();
 }
 
+// Never change a skill as the learner spends questions. When isolation alone
+// removes the entire usable pool, a separate operation supported by this very
+// passage can be taught and credited under its own name and version.
+export function practiceMethod(c, p) {
+  const primary = detect(p.text);
+  if (!c?.reserved?.length || p.unverified || !['ambiguity','syntaxFrontier'].includes(primary)) return primary;
+  const hasPair = method => pools.get(method).filter(key => !c.reserved.includes(key)).length >= 2;
+  if (hasPair(primary)) return primary;
+  const alternate = supplementSkill(p.text);
+  return ['treeWitness','handleStep'].includes(alternate) && hasPair(alternate) ? alternate : primary;
+}
+
 export function availableLesson(c, p) {
-  const lesson = local(p);
+  const lesson = local(p, practiceMethod(c, p));
   if (!lesson || !c?.reserved?.length) return lesson;
   const allowed = (q) => !c.reserved.includes(questionKey(q));
   lesson.questions = lesson.questions.filter(allowed);

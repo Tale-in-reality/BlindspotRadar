@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import { parse } from "./parse.js";
 import { chapters } from "./scope.js";
 import { guide } from "./learn.js";
-import { detect } from "./methods.js";
+import { practiceMethod } from "./questions.js";
 import { roleOf, revision } from "./topics.js";
 import { indexPapers } from "./papers.js";
 import { applyHoldout } from "./holdout.js";
@@ -919,7 +919,7 @@ export function rebuild(c, reset = false, { refreshQuestions = false } = {}) {
     }
     if (prev?.l && !blocked(JSON.stringify(prev.l)) && !p.unverified && !(prev.l.questions.length === 0 && p.on)) {
       const l = prev.l;
-      if (!poolChanged && (l.method || "recall") === (detect(p.text) || "recall")) c.lessons[p.id] = l;
+      if (!poolChanged && (l.method || "recall") === (practiceMethod(c, p) || "recall")) c.lessons[p.id] = l;
       else {
         const replacement = teachingLesson(c, p, blocked);
         const q = l.questions[l.index % l.questions.length];

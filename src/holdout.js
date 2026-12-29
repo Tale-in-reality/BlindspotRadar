@@ -1,13 +1,13 @@
 import { compileIsolation } from "./papers.js";
 import { roleOf } from "./topics.js";
 import { pendingReview } from "./scope.js";
-import { methods } from "./methods.js";
+import { templateMethods } from "./methods.js";
 import { template } from "./learn.js";
 import { questionKey, reservedKeys } from "./questions.js";
 
 // Reuse the existing keys, including its whitespace-insensitive whole-prompt
 // match (a prompt may be broken across pages or individual OCR lines).
-const catalogue = Object.keys(methods).flatMap((method) => {
+const catalogue = Object.keys(templateMethods).flatMap((method) => {
   const lesson = template(method);
   return [lesson.example, ...lesson.questions].map((q) => [
     questionKey(q),

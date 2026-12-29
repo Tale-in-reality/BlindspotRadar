@@ -1,6 +1,16 @@
+import { teachingOrder, connectBook, sectionInput } from "./book-continuity.js";
+import { teacherState } from "./teacher.js";
+import { readingCaution } from "./learn.js";
 import { directSteps } from "./tutor.js";
 import { verifiedTask } from "./verify-task.js";
-import { hash, roleOf, revision, topicInfo, labelOf } from "./topics.js";
+import {
+  analyze,
+  hash,
+  roleOf,
+  revision,
+  topicInfo,
+  labelOf,
+} from "./topics.js";
 import { methods } from "./methods.js";
 import { matches } from "./questions.js";
 import { ask } from "./model.js";
@@ -188,6 +198,33 @@ function groundedLesson(c, rows, lesson, blocked) {
   )
     return out;
 }
+const fields = ["goal", "basics", "steps", "example", "pitfall", "recall"];
+function complete(lesson) {
+  return fields.every(
+    (k) =>
+      typeof lesson?.[k] === "string" &&
+      lesson[k].trim() &&
+      lesson[k].length <= 650,
+  );
+}
+function fragmentAt(raw, i) {
+  return raw.slice(Math.max(0, i * 2200 - 60), (i + 1) * 2200);
+}
+function validNote(note, fragment, blocked) {
+  return (
+    typeof note?.summary === "string" &&
+    note.summary.trim() &&
+    note.summary.length <= 240 &&
+    typeof note.quote === "string" &&
+    note.quote.trim().length >= Math.min(6, fragment.trim().length) &&
+    note.quote.trim().length > 0 &&
+    note.quote.length <= 50 &&
+    fragment.includes(note.quote) &&
+    !blocked(JSON.stringify(note)) &&
+    !matches(note.summary).length &&
+    !matches(note.quote).length
+  );
+}
 export function syllabus(c, blocked) {
   if (!c.groups.length) return;
   const files = new Map(
@@ -196,6 +233,9 @@ export function syllabus(c, blocked) {
     items = [],
     seen = new Set(),
     questions = [];
+  const marks = c.teacherMarks?.length
+    ? teacherState(c, analyze(c)).marks
+    : new Map();
   for (const p of c.pages) {
     const text = source(c, p, blocked, files.get(p.file));
     if (!text || matches(p.text).length) continue;
@@ -234,6 +274,10 @@ export function syllabus(c, blocked) {
           ? 0
           : 1;
     items.push({
+      role,
+      main: !!files.get(p.file).main,
+      teacher: marks.get(topic.id)?.status,
+      caution: readingCaution(p.text),
       subheading: Boolean(heading && /\d+\.\d+\.\d+/.test(heading[0])),
       canVerify: Boolean(
         verifiedTask(text, c.tutorials?.[revision(p)]?.exercises),
@@ -245,8 +289,7 @@ export function syllabus(c, blocked) {
       excerpt: body.slice(0, 180),
     });
   }
-  const chapters = [],
-    definitions = [];
+  const chapters = [];
   for (const [ch, parts] of [...Map.groupBy(items, (x) => x.ch)].sort(
     ([a], [b]) => (a ?? Infinity) - (b ?? Infinity),
   )) {
@@ -257,40 +300,7 @@ export function syllabus(c, blocked) {
     const sections = [];
     for (let i = 0; i < parts.length;) {
       const stop = parts.slice(i + 1, i + 8).findIndex((r) => r.subheading);
-      const rows = parts.slice(i, i + (stop < 0 ? 8 : stop + 1)),
-        prev = parts[i - 1];
-      const earlier = sections.at(-1) ?? chapters.at(-1)?.sections.at(-1);
-      const recap = earlier?.rows.filter((r) => r.rank !== 3).slice(0, 2) ?? [];
-      const body = rows.map((r) => c.pages[r.id].text).join("\n");
-      const background = [],
-        ambiguous = [];
-      const known = new Set();
-      for (const def of definitions) {
-        if (known.has(def.term) || !body.includes(def.term)) continue;
-        known.add(def.term);
-        if (
-          definitions.some(
-            (other) => other.term === def.term && other.quote !== def.quote,
-          )
-        ) {
-          ambiguous.push(def.term);
-          continue;
-        }
-        background.push(def);
-        if (background.length >= 4) break;
-      }
-      const key = hash(
-        ...(earlier
-          ? [
-              "reader2",
-              earlier.rows.at(-1).title,
-              recap.map((r) => revision(c.pages[r.id])),
-              background.map((d) => [d.term, revision(c.pages[d.id])]),
-            ]
-          : ["reader1"]),
-        prev && [revision(c.pages[prev.id]), prev.title],
-        rows.map((r) => [revision(c.pages[r.id]), r.rank, r.title]),
-      );
+      const rows = parts.slice(i, i + (stop < 0 ? 8 : stop + 1));
       const requirements = [];
       for (const r of rows) {
         for (const sentence of c.pages[r.id].text.split(/[。；！？\n]/u)) {
@@ -316,56 +326,31 @@ export function syllabus(c, blocked) {
             requirements.push({ id: r.id, kind, quote });
         }
       }
-      const lesson = c.reader?.[key];
-      const chars = rows.reduce(
-        (n, r) => n + c.pages[r.id].text.length,
-        rows.length - 1,
-      );
-      const chunks = chars <= 2200 ? 0 : Math.ceil(chars / 2200);
-      const notes = c.readNotes?.[key] || [];
-      sections.push({
-        key,
-        chars,
-        chunks,
-        done: notes.length,
-        rows,
-        bridge: prev?.title || earlier?.rows.at(-1)?.title,
-        recap: recap.map((r) => ({
-          id: r.id,
-          title: r.title,
-          excerpt: r.excerpt.slice(0, 100),
-        })),
-        background,
-        ambiguous,
-        requirements,
-        lesson: groundedLesson(c, rows, lesson, blocked),
-      });
-      for (const row of rows) {
-        if (row.rank === 3) continue;
-        for (const line of c.pages[row.id].text.split(/[。；\n]/u)) {
-          const m = line
-            .trim()
-            .match(
-              /^([\p{L}][\p{L}\d]{1,15})(?:是指|指的是|是由|是将|称为|定义为|简称为|表示|是一个|是一种|：)(.{5,})/u,
-            );
-          if (
-            m &&
-            !/^(?:方法|步骤|说明|注意|要求|定义|例如|总结|答案|原因|问题|特点|作用)$/.test(
-              m[1],
-            ) &&
-            definitions.length < 1200
-          )
-            definitions.unshift({
-              term: m[1],
-              id: row.id,
-              quote: line.trim().slice(0, 140),
-            });
-        }
-      }
+      sections.push({ rows, requirements });
       i += rows.length;
     }
     chapters.push({ name: ch ? "第 " + ch + " 章" : "未标章号", sections });
   }
+  connectBook(
+    c,
+    chapters.flatMap((ch) => ch.sections),
+    (s, body) => {
+      s.chars = body.length;
+      s.chunks = s.chars <= 2200 ? 0 : Math.ceil(s.chars / 2200);
+      const notes = c.readNotes?.[s.key];
+      s.done = 0;
+      // Only a contiguous, rechecked prefix may be resumed after a restart.
+      while (
+        Array.isArray(notes) &&
+        s.done < Math.min(notes.length, s.chunks) &&
+        validNote(notes[s.done], fragmentAt(body, s.done), blocked)
+      )
+        s.done++;
+      const draft = c.reader?.[s.key];
+      if (draft?.context === s.context && complete(draft))
+        s.lesson = groundedLesson(c, s.rows, draft, blocked);
+    },
+  );
   const owners = new Map(),
     dependencies = [];
   for (const { sections } of chapters)
@@ -396,20 +381,26 @@ export function syllabus(c, blocked) {
 }
 
 export async function writeSection(c, key, blocked, deep = false) {
-  const sections = syllabus(c, blocked).chapters.flatMap((x) => x.sections);
+  const sections =
+    syllabus(c, blocked)?.chapters.flatMap((x) => x.sections) || [];
   const section = sections.find((s) => s.key === key);
   if (!section) throw Error("章节已变化，请刷新");
   if (section.lesson && (!deep || section.lesson.deep)) return;
-  const notes = ((c.readNotes ??= {})[key] ??= []);
+  const saved = c.readNotes?.[key];
+  const notes = Array.isArray(saved)
+    ? saved
+        .slice(0, section.done)
+        .map(({ summary, quote }) => ({ summary, quote }))
+    : [];
   if (deep && section.chunks) {
     if (section.chunks > 24)
       throw Error("本节过长，请先拆分资料（每节最多 52800 字符）");
-    const raw = section.rows.map((r) => c.pages[r.id].text).join("\n");
+    const raw = teachingOrder(section)
+      .map((r) => c.pages[r.id].text)
+      .join("\n");
     if (notes.length < section.chunks) {
-      const fragment = raw.slice(
-        Math.max(0, notes.length * 2200 - 60),
-        (notes.length + 1) * 2200,
-      );
+      const fragment = fragmentAt(raw, notes.length);
+      if (blocked(fragment)) throw Error("资料隔离范围已变化");
       const note = await ask(
         "按顺序概括这一块教材，保留公式、条件、术语别名和操作，开头或结尾残缺不要补写。summary 限120字；quote 逐字摘录一处连续原文（6到50字，短片段可整体引用）。",
         fragment,
@@ -423,69 +414,54 @@ export async function writeSection(c, key, blocked, deep = false) {
         },
         480,
       );
-      if (
-        typeof note?.summary !== "string" ||
-        !note.summary.trim() ||
-        note.summary.length > 240 ||
-        typeof note.quote !== "string" ||
-        note.quote.trim().length < Math.min(6, fragment.trim().length) ||
-        !fragment.includes(note.quote) ||
-        blocked(JSON.stringify(note)) ||
-        matches(note.summary).length
-      )
+      if (!validNote(note, fragment, blocked))
         throw Error("分块摘要或引文无法核实，请重试");
       notes.push({ summary: note.summary, quote: note.quote });
+      (c.readNotes ??= {})[key] = notes;
       return;
     }
     if (blocked(JSON.stringify(notes))) throw Error("资料隔离范围已变化");
   }
-  const fields = ["goal", "basics", "steps", "example", "pitfall", "recall"];
   const schema = {
     type: "object",
     required: fields,
     properties: Object.fromEntries(fields.map((k) => [k, { type: "string" }])),
     additionalProperties: false,
   };
-  const input = {
-    上节末主题: section.bridge,
-    上节原文: section.recap.map((r) => r.excerpt),
-    已出现的术语: section.background.map((d) => d.quote),
-    本节:
-      deep && section.chunks
-        ? notes
-        : section.rows.map((r) => ({
-            主题: r.title,
-            正文: deep ? c.pages[r.id].text : c.pages[r.id].text.slice(0, 350),
-          })),
-  };
+  const material =
+    deep && section.chunks
+      ? notes
+      : teachingOrder(section).map((r) => ({
+          主题: r.title,
+          正文: deep ? c.pages[r.id].text : c.pages[r.id].text.slice(0, 350),
+        }));
+  const input = JSON.stringify(sectionInput(section, material));
+  if (blocked(input)) throw Error("资料隔离范围已变化");
   const result = await ask(
-    "把本节全部材料串成连贯速成教材，面向没听过课的人，不按页罗列。goal写要解决的实际问题，basics先用一句话衔接上节与本节，若无依赖就说明新起点，不得编造关系。再从零解释首次出现的术语、符号，保留老师记号，未提供上节时不得假设学过任何内容，steps从原因到操作逐步讲解，example用简单新例演示，不解作业原题，pitfall给反例与适用边界，recall给一道闭卷复述问题。若只有题干，明确缺少依据，不能编造老师答案。每项最多150字。",
-    JSON.stringify(input),
+    "以主资料、教师课件为准，教材与实验作补充；明确不考的内容只补理解，不预测考点。前文 AI 讲解仅提示进度，不能当依据或假设学生已掌握。同名待辨术语不得沿用旧义，按本节原文限定语境，依据不足就提示核对。把本节全部材料串成连贯速成教材，面向没听过课的人，不按页罗列。goal写要解决的实际问题，basics先用一句话衔接上节与本节，若无依赖就说明新起点，不得编造关系。再从零解释首次出现的术语、符号，保留老师记号，未提供上节时不得假设学过任何内容，steps从原因到操作逐步讲解，example用简单新例演示，不解作业原题，pitfall给反例与适用边界，recall给一道闭卷复述问题，有下节目标时再用一句话预告下一步，不提前作答。若只有题干，明确缺少依据，不能编造老师答案。每项最多150字。",
+    input,
     schema,
     1200,
   );
-  if (
-    !result ||
-    fields.some(
-      (k) =>
-        typeof result[k] !== "string" ||
-        !result[k].trim() ||
-        result[k].length > 650,
-    )
-  )
-    throw Error("本节讲解不完整，请重试");
+  if (!complete(result)) throw Error("本节讲解不完整，请重试");
   const lesson = Object.fromEntries(fields.map((k) => [k, result[k].trim()]));
   if (
     blocked(JSON.stringify(lesson)) ||
     fields.some((k) => matches(lesson[k]).length)
   )
     throw Error("与保留题或本地题库重叠");
-  c.reader = Object.fromEntries(
-    sections.filter((s) => s.lesson).map((s) => [s.key, s.lesson]),
-  );
   const safe = groundedLesson(c, section.rows, lesson, blocked);
   if (!safe) throw Error("结果与保留题重叠");
   if (deep) safe.deep = true;
+  safe.context = section.context;
+  // Later drafts depended on the previous teaching state. Never revive them
+  // just because an intermediate draft has disappeared.
+  c.reader = Object.fromEntries(
+    sections
+      .slice(0, sections.indexOf(section))
+      .filter((s) => s.lesson)
+      .map((s) => [s.key, s.lesson]),
+  );
   c.reader[key] = safe;
-  delete c.readNotes[key];
+  if (c.readNotes) delete c.readNotes[key];
 }

@@ -1,7 +1,9 @@
 import { linkTopics } from "./dependencies.js";
+import { readingCaution } from "./learn.js";
 import { reviewHistory } from "./outcomes.js";
 import { detect, methods } from "./methods.js";
-import { availableLesson, hash } from "./questions.js";
+import { teachingLesson, practiceMethod, hash } from "./questions.js";
+import { isolation } from "./papers.js";
 export { hash, questionKey } from "./questions.js";
 export const anchor = (p) =>
   hash(
@@ -62,7 +64,7 @@ export function labelOf(c, p) {
   return !stamp || stamp === revision(p) ? c.labels[key] : undefined;
 }
 export function topicInfo(c, p) {
-  const method = detect(p.text),
+  const method = practiceMethod(c, p),
     m = methods[method];
   const override = labelOf(c, p);
   const name = override || m?.[0] || title(p);
@@ -183,10 +185,11 @@ export function analyze(c, now = Date.now()) {
       t.minutes = methods[method]?.[2] || 12;
     }
   }
+  const blocked = isolation(c.files);
   if (c.history?.length) {
-    for (const review of reviewHistory(c, mapping, now, { includeSimulated: true })) {
+    for (const review of reviewHistory(c, mapping, now, { blocked, includeSimulated: true })) {
       const a = review.attempt;
-      if (!review.evidence || a.verified !== true || !Array.isArray(a.errors)) continue;
+      if (a.method === 'recall' || !review.evidence || a.verified !== true || !Array.isArray(a.errors)) continue;
       const source = topicInfo(c, mapping.get(a.source.revision));
       if (a.method !== (source.method || "recall")) continue;
       const t = topics.get(source.id);
@@ -246,8 +249,10 @@ export function analyze(c, now = Date.now()) {
         : state === "待复测"
           ? "间隔一天后再用新题验证。"
           : null;
-    const canPractice =
-      !c.pages[page].unverified && !!availableLesson(c, c.pages[page]);
+    // The finish endpoint uses this flag too. A recall exercise is optional
+    // reading support, not a reason to require a graded submission.
+    const lesson = method && teachingLesson(c, c.pages[page], blocked);
+    const canPractice = !!lesson && lesson.method !== 'recall' && lesson.questions.some(q => !q.unverified);
     const score =
       { S: 80, A: 60, B: 40, C: 20 }[rank] +
       (canPractice ? 8 : 0) +
@@ -257,6 +262,7 @@ export function analyze(c, now = Date.now()) {
       id,
       name,
       page,
+      readingCaution: !method && !labelOf(c,c.pages[page]) ? readingCaution(c.pages[page].text) : undefined,
       source: hash(revision(c.pages[page]), canPractice),
       refs,
       method,

@@ -102,13 +102,16 @@ export function trainingPlan(t, goal, capacity, points, required) {
   const tier = required || t.state === "需补习" || t.rank === "S" ? "保底"
     : t.rank === "C" && !points ? "可延后"
     : complex && !steps ? "提分" : "核心";
-  const depth = !t.canPractice ? "精读与复述" : t.freshCount === 0 ? "未见题已用完，重练不计独立通过" : t.due != null ? "换题复测"
+  const canPractice = !!t.canPractice && t.method !== 'recall';
+  // Synthetic/legacy topics have no inventory. Explicit zero is not unknown.
+  const fresh = canPractice && (t.freshCount == null || t.freshCount > 0);
+  const depth = !canPractice ? "精读与复述" : !fresh ? "未见题已用完，重练不计独立通过" : t.due != null ? "换题复测"
     : steps ? "先练关键步骤，再核对整题" : complex ? "独立完成综合整题"
     : goal >= 75 && !short ? "独立整题并验算条件" : "示范后独立整题";
-  const extra = !t.canPractice || short || tier === "可延后" ? 0
+  const extra = !fresh || short || tier === "可延后" ? 0
     : goal >= 90 && capacity >= 300 ? 2
     : goal >= 85 || (goal >= 75 && points >= 5 && capacity >= 300) ? 1 : 0;
-  return { tier, depth, extra, factor: !complex ? 1 : steps ? 0.6 : goal >= 85 ? 1.6 : 1 };
+  return { canPractice, fresh, tier, depth, extra, factor: !fresh || !complex ? 1 : steps ? 0.6 : goal >= 85 ? 1.6 : 1 };
 }
 
 // Scores and weights are percentages, not fractions. Unknown is different from 0.

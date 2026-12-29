@@ -109,7 +109,9 @@ function score(q, answers) {
       const correct =
         value &&
         !(q.kind === "set" && /^\{\s*\}$/.test(value.normalize("NFKC"))) &&
-        (q.rule
+        (q.structured
+          ? !grade(q.fullTask ?? q, (q.fullTask ?? q).answers.with(q.fieldIndex ?? i, value)).length
+          : q.rule
           ? evaluate(q.rule, value).match
           : /^-?\d{1,12}(?:\.\d{1,10})?$/.test(expected) &&
               q.kind !== "set" &&
@@ -389,6 +391,7 @@ function startSolve(c, page, prev, oldError, now, origin) {
           "。本轮只填这个步骤；通过后再做完整新题。";
         q = {
           ...q,
+          ...(q.structured ? {fullTask:q, fieldIndex:at} : {}),
           fields: [q.fields[at]],
           answers: [q.answers[at]],
           steps: [q.steps[at]],
